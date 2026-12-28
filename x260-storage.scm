@@ -2,16 +2,37 @@
 ;;
 ;; SSD interno:  X260-BOOT (EFI), x260-swap, x260-system (/), x260-state
 ;; (/var/lib, datos de los servicios) y x260-data1.
+;; SSD de 960 GB por USB: x260-data2.  Es opcional: el sistema arranca sin él.
 ;; Las particiones x260-dataN se ven juntas en /srv/pool mediante mergerfs.  No
 ;; es redundancia: si muere un disco se pierde lo que tuviera.
 (use-modules (gnu)
              (gnu services linux)
              (gnu services shepherd)
              (guix gexp))
-(use-package-modules file-systems linux)
+(use-package-modules attr base bash file-systems linux)
 
 (define %pool "/srv/pool")
 (define %data1 "/mnt/data1")
+
+;; Discos externos del pool, MONTAJE=ETIQUETA.  No van en `file-systems': si
+;; faltara uno, el arranque se quedaría esperándolo.
+(define %external-disks '("/mnt/data2=x260-data2"))
+
+(define umount (file-append util-linux "/bin/umount"))
+
+(define pool-disks
+  (program-file
+   "pool-disks"
+   #~(begin
+       (setenv "PATH" (string-join
+                       (map (lambda (dir) (string-append dir "/bin"))
+                            (list #$attr #$coreutils #$grep #$util-linux
+                                  #$e2fsprogs))
+                       ":"))
+       (apply execl #$(file-append bash-minimal "/bin/sh") "sh"
+              #$(local-file "pool-disks.sh")
+              (append (cdr (command-line))
+                      (cons #$%pool '#$%external-disks))))))
 
 (define (ext4 label mount-point)
   (file-system
@@ -45,16 +66,36 @@
    (start #~(lambda _
               ;; Pasa a segundo plano cuando el montaje ya está disponible.
               ;; cache.files: rtorrent usa mmap, que no funciona sin caché.
-              (zero? (system* #$(file-append mergerfs "/bin/mergerfs")
+              (and
+               (zero? (system* #$(file-append mergerfs "/bin/mergerfs")
                               "-o" (string-append
                                     "allow_other,use_ino,cache.files=auto-full,"
                                     "dropcacheonclose=true,category.create=mfs,"
                                     "moveonenospc=true,minfreespace=10G,"
                                     "fsname=pool")
-                              #$%data1 #$%pool))))
+                              #$%data1 #$%pool))
+               ;; Antes que rtorrent, o daría por perdidos los archivos que
+               ;; están en los discos externos.
+               (zero? (system* #$pool-disks "once")))))
    (stop #~(lambda _
-             (not (zero? (system* #$(file-append util-linux "/bin/umount")
-                                  #$%pool)))))))
+             (for-each
+              (lambda (dir)
+                ;; -l solo si algo lo tiene ocupado, para no colgar el apagado.
+                (or (zero? (system* #$umount dir))
+                    (system* #$umount "-l" dir)))
+              (cons #$%pool
+                    (map (lambda (disk) (car (string-split disk #\=)))
+                         '#$%external-disks)))
+             #f))))
+
+(define pool-disks-shepherd-service
+  (shepherd-service
+   (documentation "Añade y retira del pool los discos externos.")
+   (provision '(pool-disks))
+   (requirement '(pool))
+   (start #~(make-forkexec-constructor (list #$pool-disks "watch")
+                                       #:log-file "/var/log/pool-disks.log"))
+   (stop #~(make-kill-destructor))))
 
 (define storage-services
   (list (service zram-device-service-type
@@ -79,4 +120,4 @@
                                  '("/media" "/media/peliculas" "/media/series"
                                    "/media/musica" "/steam"))))))
         (simple-service 'pool shepherd-root-service-type
-                        (list pool-shepherd-service))))
+                        (list pool-shepherd-service pool-disks-shepherd-service))))

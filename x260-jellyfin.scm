@@ -28,7 +28,7 @@
 ;; funcionan igual, pero no se ven en Jellyfin hasta añadirlas aquí o en su web.
 (define %jellyfin-libraries
   '(("Series" "tvshows" "torrents/completed/tv" "media/series")
-    ("Películas" "movies" "torrents/completed/peliculas" "media/peliculas")
+    ("Películas" "movies" "torrents/completed/movies" "media/peliculas")
     ("Música" "music" "torrents/completed/musica" "media/musica")))
 
 ;; jellyfin-setup ESTADO POOL ORDEN...: deja Jellyfin configurado y ejecuta ORDEN.

@@ -88,6 +88,10 @@ en orden:
   una VM el DHCP responde al instante: probar con el cable desconectado.
 - **`/var/lib` y `/mnt/data1` con `needed-for-boot?`**: la activación crea ahí
   directorios antes de que Shepherd monte discos.
+- **Los discos USB no van en `file-systems`**: si faltara uno, el arranque se
+  quedaría esperándolo. Los monta y los une al pool `pool-disks.sh`. Su punto de
+  montaje es inmutable (`chattr +i`): sin el disco no se puede escribir ahí, y
+  nada acaba por error en el SSD interno.
 - **mergerfs con `cache.files=auto-full`**: rtorrent usa `mmap`, que no funciona
   sin caché.
 - **Jellyfin solo ve `torrents/completed` y `media`, en solo lectura**: no puede

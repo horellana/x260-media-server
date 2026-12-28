@@ -48,8 +48,17 @@ SSD interno (GPT), por etiqueta:
 | `x260-state` | 60 GB | `/var/lib`, datos de los servicios |
 | `x260-data1` | resto | `/mnt/data1`, parte del mergerfs |
 
-Los discos de datos se ven juntos en `/srv/pool`. No hay redundancia: si muere
-uno, se pierde lo que tuviera.
+SSD de 960 GB por USB: una partición ext4 con la etiqueta `x260-data2`, en
+`/mnt/data2`. Es opcional: el sistema arranca sin él.
+
+Los discos de datos se ven juntos en `/srv/pool`, y lo nuevo se guarda en el que
+tenga más espacio libre. No hay redundancia: si muere uno, se pierde lo que
+tuviera. Si se desconecta el disco USB, sus archivos desaparecen del pool y
+vuelven al conectarlo (`/var/log/pool-disks.log`). Lo que se estuviera
+escribiendo en ese momento puede perderse.
+
+Para añadir otro: formatearlo con `mkfs.ext4 -L x260-data3 PARTICIÓN` y sumar
+`/mnt/data3=x260-data3` a `%external-disks` en `x260-storage.scm`.
 
 ## Carpetas
 
