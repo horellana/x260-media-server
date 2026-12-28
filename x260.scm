@@ -13,10 +13,12 @@
 (use-package-modules linux version-control vim)
 (use-service-modules avahi dbus desktop networking ssh linux mcron pm)
 
+(load "x260-network.scm")              ;define wait-for-network
 (load "x260-storage.scm")              ;define storage-services y los discos
 (load "x260-torrent.scm")              ;define torrent-services
 (load "x260-jellyfin.scm")             ;define jellyfin-services
 (load "x260-router.scm")               ;define router-services
+(load "x260-accounts.scm")             ;define accounts-services
 
 (define nonguix-key (local-file "nonguix-signing-key.pub"))
 
@@ -100,6 +102,7 @@
     torrent-services
     jellyfin-services
     router-services
+    accounts-services
     (list
      ;; Red: DHCP automático por cable; Wi-Fi con `sudo nmtui`.
      (service network-manager-service-type)
@@ -176,6 +179,15 @@
                (bootloader grub-efi-removable-bootloader)
                (targets '("/boot/efi"))
                (keyboard-layout keyboard-layout)))
+
+  ;; hector usa sudo sin contraseña (decisión del usuario).  Va al final porque en
+  ;; sudoers manda la última regla que coincide.
+  (sudoers-file
+   (plain-file "sudoers" "\
+root ALL=(ALL) ALL
+%wheel ALL=(ALL) ALL
+hector ALL=(ALL) NOPASSWD: ALL
+"))
 
   (swap-devices %storage-swap)
   (file-systems (append %storage-file-systems %base-file-systems)))

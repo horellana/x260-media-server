@@ -10,6 +10,8 @@ de torrents y multimedia, administrado por SSH.
 - `torrent-finished.sh`: ordena por categoría los torrents terminados.
 - `x260-router.scm` y `router-ipv6-sync.py`: corrigen en el router la regla IPv6
   del puerto de rtorrent cuando cambia la dirección del equipo.
+- `x260-network.scm` y `wait-for-network.sh`: hacen que los servicios esperen a la red.
+- `x260-accounts.scm`: crea las primeras cuentas de Flood y Jellyfin.
 - `x260-nftables.ruleset`: firewall.
 - `hector-ssh.pub`: clave autorizada para entrar por SSH.
 - `nonguix-signing-key.pub`: clave pública de los sustitutos de nonguix.
@@ -23,10 +25,10 @@ Comprobar que compila, sin instalar nada:
 
     guix system build x260.scm
 
-Copiar los archivos al X260 y aplicarlos (pide la contraseña de `sudo`):
+Copiar los archivos al X260 y aplicarlos:
 
     ssh x260 mkdir -p guix-new
-    scp *.scm *.ruleset *.pub router-ipv6-sync.py torrent-finished.sh x260:guix-new/
+    scp *.scm *.ruleset *.pub router-ipv6-sync.py *.sh x260:guix-new/
     ssh -t x260 'sudo install -m644 guix-new/* /etc/guix-system/ &&
       sudo ~/.config/guix/current/bin/guix system reconfigure /etc/guix-system/x260.scm'
 
@@ -58,14 +60,17 @@ uno, se pierde lo que tuviera.
     /var/lib/jellyfin/                         portadas, subtítulos, usuarios, caché
     /var/lib/{rtorrent,flood}/                 sesión y configuración
 
-Al añadir un torrent en Flood, ponerle como etiqueta una categoría: `peliculas`,
-`series`, `musica` u `otros` (valen mayúsculas y tildes). Sin una de ellas, va a `otros`. La carpeta de destino
+Las categorías se crean desde Flood: la primera etiqueta de un torrent es el nombre
+de su carpeta en `completed`, que se crea sola si no existe. Sin etiqueta va a
+`otros`. Mayúsculas y tildes cuentan: `TV` y `tv` son dos carpetas. La carpeta de destino
 se deja como viene (`downloading`). Menos de un minuto después de terminar, rtorrent
 lo mueve a `completed/CATEGORÍA` y sigue compartiendo desde ahí. Si allí ya hay
 algo con ese nombre, no lo sobrescribe: el torrent se queda en `downloading`.
 
-En Jellyfin, cada biblioteca lleva dos carpetas; por ejemplo, Películas:
-`/srv/pool/torrents/completed/peliculas` y `/srv/pool/media/peliculas`.
+Las bibliotecas de Jellyfin y sus carpetas se declaran en `%jellyfin-libraries`
+(`x260-jellyfin.scm`) y se crean solas si no existen; las que ya existen se cambian
+desde la web de Jellyfin. Una etiqueta sin biblioteca se descarga y ordena igual,
+pero no se ve en Jellyfin. La conversión de vídeo con la gráfica se activa sola.
 
 | Servicio | `downloading` | `completed` | `media` | `steam` |
 |---|---|---|---|---|
@@ -115,5 +120,7 @@ ofrece HTTPS.
   `/var/lib/flood` y `/var/lib/jellyfin`, y la del router en `/var/lib/router-sync/password`.
 - Los datos: descargas en `/srv/pool/torrents` y sesión en `/var/lib/rtorrent`.
 
-En una instalación nueva, el primero que entra a Flood o a Jellyfin se convierte
-en administrador: crear las dos cuentas nada más arrancar.
+En una instalación nueva, `first-accounts` crea la cuenta `hector` en Flood y en
+Jellyfin con contraseñas aleatorias. Para verlas (y cambiarlas luego en cada web):
+
+    ssh x260 'sudo grep . /var/lib/first-accounts/*'

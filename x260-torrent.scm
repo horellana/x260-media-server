@@ -52,8 +52,6 @@
     (description "Flood es una interfaz web para rTorrent y otros clientes.")
     (license license:gpl3)))
 
-(define %categories '("peliculas" "series" "musica" "otros"))
-
 (define finished-script
   (mixed-text-file "torrent-finished" "PATH=" coreutils "/bin\n. "
                    (local-file "torrent-finished.sh") "\n"))
@@ -154,7 +152,7 @@ schedule = move_completed, 30, 30, \"d.multicall=main,completed.check=\"
          ((make-forkexec-constructor
            ;; Proceso de fondo: prioridad mínima de CPU.
            (list #$(file-append coreutils "/bin/nice") "-n" "19"
-                 #$rtorrent-sandboxed "-n" "-o"
+                 #$wait-for-network #$rtorrent-sandboxed "-n" "-o"
                  (string-append "import=" #$rtorrent.rc))
            #:user "rtorrent" #:group "rtorrent"
            #:directory "/"
@@ -169,7 +167,7 @@ schedule = move_completed, 30, 30, \"d.multicall=main,completed.check=\"
     (requirement '(user-processes networking pool rtorrent))
     (start
      #~(make-forkexec-constructor
-        (list #$node-sandboxed
+        (list #$wait-for-network #$node-sandboxed
               #$(file-append flood "/lib/flood/dist/index.js")
               "--host" "0.0.0.0"
               "--port" #$(number->string %flood-port)
@@ -222,10 +220,7 @@ schedule = move_completed, 30, 30, \"d.multicall=main,completed.check=\"
         (for-each (lambda (name)
                     (dir (string-append #$%downloads-on-disk name)
                          "rtorrent" "rtorrent" #o2770))
-                  '("" "/downloading" "/completed"
-                    #$@(map (lambda (category)
-                              (string-append "/completed/" category))
-                            %categories)))
+                  '("" "/downloading" "/completed"))
         (dir #$%rtorrent-state "rtorrent" "rtorrent" #o700)
         (dir #$%rtorrent-run "rtorrent" "rtorrent" #o750)
         (dir #$%flood-state "flood" "flood" #o700))))

@@ -21,6 +21,8 @@ el X260 por SSH (`ssh x260`, definido en el repositorio `guix-home`).
   antes en una VM; si sale mal, alguien tiene que ir físicamente al equipo.
 - Pedir confirmación antes de reiniciar el X260: corta las sesiones SSH y las
   transferencias.
+- **SSH solo con clave, y `hector` usa `sudo` sin contraseña**: decisión del usuario.
+  La clave SSH equivale a ser `root`; no autorizar otras sin preguntar.
 - No escribir contraseñas ni hashes aquí: acabarían legibles en `/gnu/store`.
   Guix conserva `/etc/shadow` entre reconfiguraciones.
 - Mínimo privilegio: un usuario por servicio, sin login, dentro de
@@ -79,6 +81,11 @@ en orden:
 - **Ningún servicio depende de `nscd`** aunque lo use: NetworkManager lo reinicia
   al cambiar la red y Shepherd reinicia a todos los que dependen de él. Si
   coincide con un apagado, el equipo se cuelga (2 de 2 en VM).
+- **Los servicios en contenedor arrancan con `wait-for-network`**: montan
+  `/etc/resolv.conf`, que en el primer arranque no existe hasta que responde el
+  DHCP; sin él fallan y Shepherd los desactiva. No convertirlo en un servicio de
+  Shepherd: no se puede cancelar a medio arrancar y cuelga el apagado sin red. En
+  una VM el DHCP responde al instante: probar con el cable desconectado.
 - **`/var/lib` y `/mnt/data1` con `needed-for-boot?`**: la activación crea ahí
   directorios antes de que Shepherd monte discos.
 - **mergerfs con `cache.files=auto-full`**: rtorrent usa `mmap`, que no funciona
@@ -89,6 +96,9 @@ en orden:
   `event.download.finished`**: dentro del evento, rtorrent detiene el torrent
   porque cambia la carpeta mientras aún lo está cerrando. El evento solo apunta
   el destino; la pasada hace parar, cerrar, mover, cambiar carpeta y arrancar.
+- **`intel-media-driver/nonfree`**: en esta gráfica (Skylake) la versión libre solo
+  codifica H.264 con calidad fija y Jellyfin pide un caudal concreto, así que la
+  conversión por hardware fallaría.
 - **DHT y PEX desactivados, puerto fijo**: decisión del usuario; no cambiarlo
   sin preguntar.
 - **`router-sync` hace un solo intento de contraseña**: la cuenta del router es

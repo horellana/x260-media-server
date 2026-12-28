@@ -8,13 +8,127 @@
              (gnu system file-systems)
              (gnu system shadow)
              (guix gexp)
-             (guix least-authority))
+             (guix least-authority)
+             (srfi srfi-1)
+             ((nongnu packages video) #:select (intel-media-driver/nonfree)))
 (use-package-modules admin fonts nss video)
 
 (define jellyfin (load "jellyfin-package.scm"))
 
 (define %jellyfin-state "/var/lib/jellyfin")
 (define %jellyfin-cache "/var/lib/jellyfin/cache")
+
+(define %vaapi-device "/dev/dri/renderD128")
+
+;; Lo que la gráfica (Skylake) descodifica por hardware.  HEVC, solo de 8 bits.
+(define %vaapi-codecs '("h264" "hevc" "mpeg2video" "vc1" "vp8"))
+
+;; Bibliotecas: nombre, tipo de Jellyfin y carpetas dentro del pool.  Las de
+;; completed/ se llaman como la etiqueta usada en Flood.  Las demás etiquetas
+;; funcionan igual, pero no se ven en Jellyfin hasta añadirlas aquí o en su web.
+(define %jellyfin-libraries
+  '(("Series" "tvshows" "torrents/completed/tv" "media/series")
+    ("Películas" "movies" "torrents/completed/peliculas" "media/peliculas")
+    ("Música" "music" "torrents/completed/musica" "media/musica")))
+
+;; jellyfin-setup ESTADO POOL ORDEN...: deja Jellyfin configurado y ejecuta ORDEN.
+;; Impone la conversión por hardware y crea las bibliotecas que falten; las que ya
+;; existen no se tocan, para respetar lo que se cambie desde la web.
+(define jellyfin-setup
+  (program-file
+   "jellyfin-setup"
+   (with-imported-modules '((guix build utils))
+     #~(begin
+         (use-modules (guix build utils) (ice-9 match) (ice-9 regex)
+                      (ice-9 textual-ports) (sxml simple))
+         (setlocale LC_ALL "C.UTF-8")
+         (fluid-set! %default-port-encoding "UTF-8")
+         (umask #o077)
+
+         (define (save file writer)
+           ;; Con renombrado: un corte a medias no deja un archivo roto.
+           (let ((new (string-append file ".new")))
+             (call-with-output-file new
+               (lambda (port) (writer port) (force-output port) (fsync port)))
+             (rename-file new file)))
+
+         (define (save-xml file sxml)
+           (save file (lambda (port)
+                        (display "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" port)
+                        (sxml->xml sxml port))))
+
+         (define (configure-encoding file)
+           (define settings
+             '((HardwareAccelerationType "vaapi")
+               (VaapiDevice #$%vaapi-device)
+               (EnableDecodingColorDepth10Hevc "false")
+               (HardwareDecodingCodecs
+                #$@(map (lambda (codec) #~(string #$codec)) %vaapi-codecs))))
+           (define (->xml sxml)
+             (call-with-output-string (lambda (port) (sxml->xml sxml port))))
+           (if (file-exists? file)
+               (let* ((old (call-with-input-file file get-string-all))
+                      (new (fold-settings settings ->xml old)))
+                 (unless (string=? old new)
+                   (save file (lambda (port) (display new port)))))
+               (save-xml file `(EncodingOptions ,@settings))))
+
+         (define (fold-settings settings ->xml text)
+           (match settings
+             (() text)
+             (((and setting (name . _)) . rest)
+              (let* ((tag (symbol->string name))
+                     (rx (string-append "<" tag "( */>|>[^\x01]*</" tag ">)"))
+                     (m (string-match rx text))
+                     (end (string-contains text "</EncodingOptions>")))
+                (fold-settings
+                 rest ->xml
+                 (cond (m (string-append (match:prefix m) (->xml setting)
+                                         (match:suffix m)))
+                       (end (string-append (substring text 0 end) (->xml setting)
+                                           (substring text end)))
+                       (else text)))))))
+
+         (define (create-library root pool library)
+           (match library
+             ((name type folders ...)
+              (let ((dir (string-append root "/" name))
+                    (paths (map (lambda (f) (string-append pool "/" f)) folders)))
+                (unless (file-exists? dir)
+                  (let ((new (string-append root "/.new-" name)))
+                    (when (file-exists? new) (delete-file-recursively new))
+                    (mkdir-p new)
+                    (save (string-append new "/" type ".collection") (const #t))
+                    (for-each
+                     (lambda (path n)
+                       (save (string-append new "/" (basename path) "-"
+                                            (number->string n) ".mblink")
+                             (lambda (port) (display path port))))
+                     paths (iota (length paths)))
+                    (save-xml (string-append new "/options.xml")
+                              `(LibraryOptions
+                                (EnableRealtimeMonitor "true")
+                                (PathInfos
+                                 ,@(map (lambda (path)
+                                          `(MediaPathInfo (Path ,path)))
+                                        paths))))
+                    (rename-file new dir)))))))
+
+         (match (command-line)
+           ((_ state pool program arguments ...)
+            (let ((root (string-append state "/data/root/default")))
+              (mkdir-p (string-append state "/config"))
+              (mkdir-p root)
+              ;; Un fallo aquí no debe impedir que Jellyfin arranque.
+              (catch #t
+                (lambda ()
+                  (configure-encoding (string-append state "/config/encoding.xml"))
+                  (for-each (lambda (library) (create-library root pool library))
+                            '#$%jellyfin-libraries))
+                (lambda (key . args)
+                  (format (current-error-port) "jellyfin-setup: ~s ~s~%" key args)))
+              (umask #o077)
+              (apply execl program program arguments))))))))
 
 (define jellyfin-sandboxed
   (let ((ro (lambda (file)
@@ -29,7 +143,7 @@
                                  (writable? #t)) ;conversión con la gráfica
             (map ro (list (string-append %pool "/torrents/completed")
                           (string-append %pool "/media")
-                          ffmpeg intel-media-driver nss-certs font-dejavu
+                          ffmpeg intel-media-driver/nonfree nss-certs font-dejavu
                           "/sys/dev/char" "/sys/devices/pci0000:00"
                           "/etc/resolv.conf" "/etc/hosts" "/etc/nsswitch.conf"
                           "/etc/services" "/var/run/nscd")))
@@ -46,7 +160,9 @@
    (requirement '(user-processes networking pool udev))
    (start
     #~(make-forkexec-constructor
-       (list #$jellyfin-sandboxed
+       (list #$wait-for-network
+             #$jellyfin-setup #$%jellyfin-state #$%pool
+             #$jellyfin-sandboxed
              "--datadir" #$(string-append %jellyfin-state "/data")
              "--configdir" #$(string-append %jellyfin-state "/config")
              "--cachedir" #$%jellyfin-cache
@@ -62,7 +178,7 @@
              (string-append "SSL_CERT_DIR="
                             #$(file-append nss-certs "/etc/ssl/certs"))
              (string-append "LIBVA_DRIVERS_PATH="
-                            #$(file-append intel-media-driver "/lib/dri"))
+                            #$(file-append intel-media-driver/nonfree "/lib/dri"))
              "LIBVA_DRIVER_NAME=iHD"
              (string-append "XDG_DATA_DIRS=" #$(file-append font-dejavu "/share"))
              "DOTNET_CLI_TELEMETRY_OPTOUT=1")))
@@ -89,6 +205,18 @@
                            (mkdir-p #$%jellyfin-state)
                            (chown #$%jellyfin-state
                                   (passwd:uid user) (passwd:gid user))
-                           (chmod #$%jellyfin-state #o700)))))
+                           (chmod #$%jellyfin-state #o700))
+                         ;; Las carpetas de etiquetas que tienen biblioteca: Jellyfin
+                         ;; solo vigila las que existen cuando arranca.
+                         (let ((user (getpwnam "rtorrent")))
+                           (for-each
+                            (lambda (folder)
+                              (let ((dir (string-append #$%data1 "/" folder)))
+                                (mkdir-p dir)
+                                (chown dir (passwd:uid user) (passwd:gid user))
+                                (chmod dir #o2770)))
+                            '#$(filter (lambda (folder)
+                                         (string-prefix? "torrents/completed/" folder))
+                                       (append-map cddr %jellyfin-libraries)))))))
    (simple-service 'jellyfin shepherd-root-service-type
                    (list jellyfin-shepherd-service))))
