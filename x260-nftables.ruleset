@@ -1,0 +1,40 @@
+# Firewall del ThinkPad X260: SSH y Flood solo desde la LAN; el puerto de
+# BitTorrent, desde cualquier sitio.
+flush ruleset
+
+table inet filter {
+    chain input {
+        type filter hook input priority filter; policy drop;
+
+        ct state invalid drop
+        ct state { established, related } accept
+        iif "lo" accept
+
+        # DHCP
+        udp sport 67 udp dport 68 accept
+        udp sport 547 udp dport 546 accept
+
+        # ICMP / ICMPv6 (ping, MTU, descubrimiento de vecinos y routers)
+        ip protocol icmp accept
+        meta l4proto ipv6-icmp accept
+
+        # mDNS: permite usar x260.local
+        udp dport 5353 ip daddr 224.0.0.251 accept
+        udp dport 5353 ip6 daddr ff02::fb accept
+
+        # BitTorrent (rtorrent): los demás pares deben poder conectarse
+        tcp dport 52165 accept
+
+        # SSH y Flood solo desde direcciones privadas o de enlace local
+        tcp dport { 22, 3000 } ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } accept
+        tcp dport { 22, 3000 } ip6 saddr { fe80::/10, fc00::/7 } accept
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+    }
+
+    chain output {
+        type filter hook output priority filter; policy accept;
+    }
+}
