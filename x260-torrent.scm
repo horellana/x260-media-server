@@ -16,14 +16,17 @@
              (guix least-authority)
              ((guix licenses) #:prefix license:)
              (guix packages))
-(use-package-modules admin base bittorrent node nss)
+(use-package-modules admin base bash bittorrent node nss)
 
 ;; Público: hay que redirigirlo en el router (TCP) hacia el X260.
 (define %torrent-port 52165)
 ;; Solo LAN (ver x260-nftables.ruleset).
 (define %flood-port 3000)
 
-(define %downloads "/srv/torrents")
+;; Dentro del mergerfs de x260-storage.scm.
+(define %downloads "/srv/pool/torrents")
+;; La misma carpeta en el disco: al activar, el mergerfs aún no está montado.
+(define %downloads-on-disk "/mnt/data1/torrents")
 (define %rtorrent-state "/var/lib/rtorrent")
 (define %rtorrent-run "/var/run/rtorrent")
 (define %rtorrent-socket (string-append %rtorrent-run "/rpc.sock"))
@@ -49,12 +52,18 @@
     (description "Flood es una interfaz web para rTorrent y otros clientes.")
     (license license:gpl3)))
 
+(define %categories '("peliculas" "series" "musica" "otros"))
+
+(define finished-script
+  (mixed-text-file "torrent-finished" "PATH=" coreutils "/bin\n. "
+                   (local-file "torrent-finished.sh") "\n"))
+
 (define rtorrent.rc
   (mixed-text-file "rtorrent.rc" "
 system.daemon.set = true
 system.umask.set = 0007
 
-directory.default.set = " %downloads "
+directory.default.set = " %downloads "/downloading
 session.path.set = " %rtorrent-state "
 # Shepherd ya garantiza una sola instancia; tras un corte de luz el bloqueo
 # antiguo impediría arrancar.
@@ -75,6 +84,19 @@ protocol.encryption.set = allow_incoming,try_outgoing,enable_retry
 network.http.capath.set = " nss-certs "/etc/ssl/certs
 pieces.memory.max.set = 1024M
 pieces.hash.on_completion.set = yes
+
+# Al terminar: de downloading/ a completed/CATEGORÍA (etiqueta de Flood).
+# rtorrent exige parar el torrent para moverlo.  Se hace en una pasada posterior
+# para no cortar el aviso de descarga completa al rastreador.
+method.set_key = event.download.finished, move_completed, \"\
+d.custom.set=move_to,(execute.capture," bash-minimal "/bin/bash," finished-script ",target," %downloads ",(d.base_path),(d.custom1));\
+d.save_full_session=\"
+method.insert = completed.move, simple, \"\
+d.stop=;d.close=;\
+d.directory.set=(execute.capture," bash-minimal "/bin/bash," finished-script ",move,(d.base_path),(d.custom,move_to));\
+d.custom.set=move_to,;d.start=;d.save_full_session=\"
+method.insert = completed.check, simple, \"branch=d.custom=move_to,completed.move=\"
+schedule = move_completed, 30, 30, \"d.multicall=main,completed.check=\"
 "))
 
 (define (map-rw directory)
@@ -120,7 +142,10 @@ pieces.hash.on_completion.set = yes
    (shepherd-service
     (documentation "Cliente BitTorrent rTorrent.")
     (provision '(rtorrent))
-    (requirement '(user-processes networking nscd syslogd))
+    ;; Sin nscd: NetworkManager lo reinicia cuando cambia la red, y Shepherd
+    ;; reiniciaría también estos servicios.  Si coincide con un apagado, el
+    ;; equipo se cuelga (visto en una VM el 2026-12-28).
+    (requirement '(user-processes networking syslogd pool))
     (start
      #~(lambda _
          ;; Un socket de una ejecución anterior impediría abrir el nuevo.
@@ -141,7 +166,7 @@ pieces.hash.on_completion.set = yes
    (shepherd-service
     (documentation "Interfaz web Flood para rTorrent.")
     (provision '(flood))
-    (requirement '(user-processes networking rtorrent))
+    (requirement '(user-processes networking pool rtorrent))
     (start
      #~(make-forkexec-constructor
         (list #$node-sandboxed
@@ -194,7 +219,13 @@ pieces.hash.on_completion.set = yes
           (chown path (passwd:uid (getpwnam user)) (group:gid (getgrnam group)))
           (chmod path mode))
         ;; setgid: lo que cree Flood queda en el grupo rtorrent.
-        (dir #$%downloads "rtorrent" "rtorrent" #o2770)
+        (for-each (lambda (name)
+                    (dir (string-append #$%downloads-on-disk name)
+                         "rtorrent" "rtorrent" #o2770))
+                  '("" "/downloading" "/completed"
+                    #$@(map (lambda (category)
+                              (string-append "/completed/" category))
+                            %categories)))
         (dir #$%rtorrent-state "rtorrent" "rtorrent" #o700)
         (dir #$%rtorrent-run "rtorrent" "rtorrent" #o750)
         (dir #$%flood-state "flood" "flood" #o700))))

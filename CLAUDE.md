@@ -6,7 +6,7 @@ lista de archivos: ver `README.md`.
 ## Qué es
 
 Configuración de **Guix System** de un ThinkPad X260 que funciona como servidor
-headless de torrents (rtorrent + Flood). Está siempre enchufado, con la tapa
+headless de torrents y multimedia (rtorrent, Flood y Jellyfin). Está siempre enchufado, con la tapa
 cerrada y conectado por cable. Se edita en el portátil principal y se aplica en
 el X260 por SSH (`ssh x260`, definido en el repositorio `guix-home`).
 
@@ -25,12 +25,14 @@ el X260 por SSH (`ssh x260`, definido en el repositorio `guix-home`).
   Guix conserva `/etc/shadow` entre reconfiguraciones.
 - Mínimo privilegio: un usuario por servicio, sin login, dentro de
   `least-authority-wrapper` y viendo solo los directorios que necesita.
-- El puerto 3000 (Flood) nunca se abre a Internet: quien entra a Flood puede
+- Jellyfin (8096) solo LAN. El puerto 3000 (Flood) nunca se abre a Internet: quien entra a Flood puede
   ejecutar órdenes como `rtorrent`.
 
 ## Comprobar cambios
 
-No hay tests automáticos. En orden:
+Solo `router-ipv6-sync.py` tiene tests:
+`guix shell python -- python3 -m unittest test_router_ipv6_sync`. Para el resto,
+en orden:
 
 1. `guix system build x260.scm`.
 2. VM con `guix system vm`. `x260.scm` usa un GRUB EFI que ese comando rechaza,
@@ -72,16 +74,33 @@ No hay tests automáticos. En orden:
   parada. Con `SIGTERM` no lo hace.
 - **`session.use_lock = no`**: tras un corte de luz, un bloqueo antiguo podría
   impedir el arranque. Shepherd ya garantiza una sola instancia.
-- **umask 007 y setgid en `/srv/torrents`**: rtorrent y Flood escriben ahí con
+- **umask 007 y setgid en `/srv/pool/torrents`**: rtorrent y Flood escriben ahí con
   usuarios distintos y comparten el grupo `rtorrent`.
+- **Ningún servicio depende de `nscd`** aunque lo use: NetworkManager lo reinicia
+  al cambiar la red y Shepherd reinicia a todos los que dependen de él. Si
+  coincide con un apagado, el equipo se cuelga (2 de 2 en VM).
+- **`/var/lib` y `/mnt/data1` con `needed-for-boot?`**: la activación crea ahí
+  directorios antes de que Shepherd monte discos.
+- **mergerfs con `cache.files=auto-full`**: rtorrent usa `mmap`, que no funciona
+  sin caché.
+- **Jellyfin solo ve `torrents/completed` y `media`, en solo lectura**: no puede
+  borrar contenido ni indexa descargas a medias.
+- **Los torrents terminados se mueven en una pasada cada 30 s, no en
+  `event.download.finished`**: dentro del evento, rtorrent detiene el torrent
+  porque cambia la carpeta mientras aún lo está cerrando. El evento solo apunta
+  el destino; la pasada hace parar, cerrar, mover, cambiar carpeta y arrancar.
 - **DHT y PEX desactivados, puerto fijo**: decisión del usuario; no cambiarlo
   sin preguntar.
+- **`router-sync` hace un solo intento de contraseña**: la cuenta del router es
+  compartida con el soporte del proveedor y se bloquea tras 3 fallos. No añadir
+  reintentos de inicio de sesión ni cambiar esa contraseña.
 - **rtorrent con nice 19**: es un proceso de fondo.
 
 ## rtorrent 0.16
 
 Varias opciones de guías antiguas ya no existen (`network.port_range.set` es
-ahora `network.listen.port.range.set`; tampoco está `schedule2`). Un comando
+ahora `network.listen.port.range.set`; tampoco está `schedule2`). `schedule` con
+`d.multicall2` no falla, pero no hace nada; con `d.multicall=main,...` funciona. Un comando
 desconocido impide arrancar. Para validar el `.rc` rápido: ejecutar
 `rtorrent -n -o import=ARCHIVO` en local, con otras rutas y otro puerto.
 
@@ -92,6 +111,8 @@ IP del equipo.
 
 - **Sistema, kernel y rtorrent**: `guix pull` en el X260 y reconfigurar.
   Consultar con el usuario antes de cambiar la versión de rtorrent.
+- **Jellyfin**: cambiar versión y hash en `jellyfin-package.scm`. `guix pull` no lo
+  actualiza y publica arreglos de seguridad a menudo.
 - **Flood**: cambiar versión y hash en `x260-torrent.scm` (`guix download URL`).
   El paquete de npm viene compilado y sin dependencias; confirmar que siga así.
 

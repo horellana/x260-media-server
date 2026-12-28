@@ -1,4 +1,4 @@
-# Firewall del ThinkPad X260: SSH y Flood solo desde la LAN; el puerto de
+# Firewall del ThinkPad X260: SSH, Flood y Jellyfin solo desde la LAN; el puerto de
 # BitTorrent, desde cualquier sitio.
 flush ruleset
 
@@ -25,9 +25,9 @@ table inet filter {
         # BitTorrent (rtorrent): los demás pares deben poder conectarse
         tcp dport 52165 accept
 
-        # SSH y Flood solo desde direcciones privadas o de enlace local
-        tcp dport { 22, 3000 } ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } accept
-        tcp dport { 22, 3000 } ip6 saddr { fe80::/10, fc00::/7 } accept
+        # SSH, Flood y Jellyfin solo desde direcciones privadas o de enlace local
+        tcp dport { 22, 3000, 8096 } ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } accept
+        tcp dport { 22, 3000, 8096 } ip6 saddr { fe80::/10, fc00::/7 } accept
     }
 
     chain forward {

@@ -1,6 +1,6 @@
 ;; Servidor headless en un ThinkPad X260 (Intel), administrado por SSH.
-;; Usa Linux y firmware de nonguix.  Los discos van por etiqueta, así que
-;; arranca igual conectado por USB o por SATA.
+;; Usa Linux y firmware de nonguix.  Los discos van por etiqueta
+;; (ver x260-storage.scm): arranca igual por USB o por SATA.
 ;;
 ;; Las contraseñas NO están aquí: viven en /etc/shadow del equipo y Guix las
 ;; conserva en cada reconfigure.  Se cambian con `passwd`.
@@ -13,7 +13,10 @@
 (use-package-modules linux version-control vim)
 (use-service-modules avahi dbus desktop networking ssh linux mcron pm)
 
+(load "x260-storage.scm")              ;define storage-services y los discos
 (load "x260-torrent.scm")              ;define torrent-services
+(load "x260-jellyfin.scm")             ;define jellyfin-services
+(load "x260-router.scm")               ;define router-services
 
 (define nonguix-key (local-file "nonguix-signing-key.pub"))
 
@@ -84,7 +87,7 @@
                 (name "hector")
                 (comment "Hector Orellana")
                 (group "users")
-                ;; rtorrent: acceso a las descargas en /srv/torrents.
+                ;; rtorrent: acceso a las descargas en /srv/pool/torrents.
                 (supplementary-groups
                  '("wheel" "netdev" "audio" "video" "kvm" "rtorrent")))
                %base-user-accounts))
@@ -93,7 +96,10 @@
 
   (services
    (append
+    storage-services
     torrent-services
+    jellyfin-services
+    router-services
     (list
      ;; Red: DHCP automático por cable; Wi-Fi con `sudo nmtui`.
      (service network-manager-service-type)
@@ -171,14 +177,5 @@
                (targets '("/boot/efi"))
                (keyboard-layout keyboard-layout)))
 
-  (file-systems
-   (cons* (file-system
-            (mount-point "/")
-            (device (file-system-label "x260-root"))
-            (type "ext4")
-            (flags '(no-atime)))
-          (file-system
-            (mount-point "/boot/efi")
-            (device (file-system-label "X260-EFI"))
-            (type "vfat"))
-          %base-file-systems)))
+  (swap-devices %storage-swap)
+  (file-systems (append %storage-file-systems %base-file-systems)))

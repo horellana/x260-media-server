@@ -1,10 +1,15 @@
 # x260-media-server
 
 Configuración de Guix System de un ThinkPad X260 usado como servidor headless
-de torrents, administrado por SSH.
+de torrents y multimedia, administrado por SSH.
 
 - `x260.scm`: el sistema operativo (red, SSH, ahorro de energía, batería).
+- `x260-storage.scm`: discos, swap, zram y mergerfs.
+- `x260-jellyfin.scm` y `jellyfin-package.scm`: Jellyfin.
 - `x260-torrent.scm`: rtorrent y Flood, cada uno con su usuario y su sandbox.
+- `torrent-finished.sh`: ordena por categoría los torrents terminados.
+- `x260-router.scm` y `router-ipv6-sync.py`: corrigen en el router la regla IPv6
+  del puerto de rtorrent cuando cambia la dirección del equipo.
 - `x260-nftables.ruleset`: firewall.
 - `hector-ssh.pub`: clave autorizada para entrar por SSH.
 - `nonguix-signing-key.pub`: clave pública de los sustitutos de nonguix.
@@ -21,7 +26,7 @@ Comprobar que compila, sin instalar nada:
 Copiar los archivos al X260 y aplicarlos (pide la contraseña de `sudo`):
 
     ssh x260 mkdir -p guix-new
-    scp *.scm *.ruleset *.pub x260:guix-new/
+    scp *.scm *.ruleset *.pub router-ipv6-sync.py torrent-finished.sh x260:guix-new/
     ssh -t x260 'sudo install -m644 guix-new/* /etc/guix-system/ &&
       sudo ~/.config/guix/current/bin/guix system reconfigure /etc/guix-system/x260.scm'
 
@@ -29,22 +34,86 @@ Los servicios que ya estaban en marcha siguen con la versión anterior hasta
 reiniciarlos (`sudo herd restart SERVICIO`) o reiniciar el equipo. Para volver
 atrás: `sudo guix system roll-back`, o elegir una generación anterior en GRUB.
 
+## Discos
+
+SSD interno (GPT), por etiqueta:
+
+| Etiqueta | Tamaño | Uso |
+|---|---|---|
+| `X260-BOOT` | 1 GB | EFI |
+| `x260-swap` | 8 GB | Swap de reserva; antes se usan 4 GB de zram |
+| `x260-system` | 80 GB | `/` |
+| `x260-state` | 60 GB | `/var/lib`, datos de los servicios |
+| `x260-data1` | resto | `/mnt/data1`, parte del mergerfs |
+
+Los discos de datos se ven juntos en `/srv/pool`. No hay redundancia: si muere
+uno, se pierde lo que tuviera.
+
+## Carpetas
+
+    /srv/pool/torrents/downloading/            descargas en curso
+    /srv/pool/torrents/completed/CATEGORÍA/    terminadas; se siguen compartiendo
+    /srv/pool/media/{peliculas,series,musica}/ contenido propio, no de torrents
+    /srv/pool/steam/                           juegos
+    /var/lib/jellyfin/                         portadas, subtítulos, usuarios, caché
+    /var/lib/{rtorrent,flood}/                 sesión y configuración
+
+Al añadir un torrent en Flood, ponerle como etiqueta una categoría: `peliculas`,
+`series`, `musica` u `otros` (valen mayúsculas y tildes). Sin una de ellas, va a `otros`. La carpeta de destino
+se deja como viene (`downloading`). Menos de un minuto después de terminar, rtorrent
+lo mueve a `completed/CATEGORÍA` y sigue compartiendo desde ahí. Si allí ya hay
+algo con ese nombre, no lo sobrescribe: el torrent se queda en `downloading`.
+
+En Jellyfin, cada biblioteca lleva dos carpetas; por ejemplo, Películas:
+`/srv/pool/torrents/completed/peliculas` y `/srv/pool/media/peliculas`.
+
+| Servicio | `downloading` | `completed` | `media` | `steam` |
+|---|---|---|---|---|
+| rtorrent, Flood | escribe | escribe | no lo ve | no lo ve |
+| Jellyfin | no lo ve | solo lee | solo lee | no lo ve |
+
+`media` y `steam` son de `hector`.
+
 ## Puertos
 
 | Puerto | Servicio | Acceso |
 |---|---|---|
 | 22/tcp | SSH, solo con clave | LAN |
 | 3000/tcp | Flood (HTTP) | LAN |
-| 52165/tcp | rtorrent | Internet; hay que redirigirlo en el router |
+| 8096/tcp | Jellyfin (HTTP) | LAN |
+| 52165/tcp | rtorrent | Internet; hay que abrirlo en el router (IPv4 e IPv6) |
 
 No exponer el 3000 a Internet: quien entra a Flood puede ejecutar órdenes como
 el usuario `rtorrent`.
 
+## Regla IPv6 del router
+
+El router (Huawei HG8145B7N) abre puertos IPv6 solo hacia una dirección fija,
+que deja de valer si el proveedor cambia el prefijo. El servicio `router-sync`
+compara la dirección cada 5 minutos y, solo si cambió, entra al router y corrige
+la regla `x260v6`. La regla se crea una vez a mano (*Forward Rules → IPv6 Port
+Mapping*); el servicio no crea ni borra reglas.
+
+Guardar la contraseña del router, o cambiarla si dejó de valer:
+
+    ssh -t x260 'read -rsp "Contraseña del router: " p; echo; printf "%s\n" "$p" |
+      sudo tee /var/lib/router-sync/password >/dev/null'
+
+Ejecutarlo ya y ver el resultado:
+
+    ssh -t x260 'sudo herd trigger router-sync; sleep 75;
+      sudo herd status router-sync'
+
+Si el router rechaza la contraseña, el servicio no reintenta hasta que se vuelva
+a escribir, porque el router bloquea el acceso tras 3 fallos. Ante otros errores
+espera una hora. La contraseña viaja por HTTP dentro de la LAN: el router no
+ofrece HTTPS.
+
 ## Qué no está en este repositorio
 
-- Las contraseñas: las de Linux viven en `/etc/shadow` y la de Flood en
-  `/var/lib/flood`.
-- Los datos: descargas en `/srv/torrents` y sesión en `/var/lib/rtorrent`.
+- Las contraseñas: las de Linux viven en `/etc/shadow` y las de Flood y Jellyfin en
+  `/var/lib/flood` y `/var/lib/jellyfin`, y la del router en `/var/lib/router-sync/password`.
+- Los datos: descargas en `/srv/pool/torrents` y sesión en `/var/lib/rtorrent`.
 
-En una instalación nueva, el primero que entra a Flood se convierte en
-administrador: crear la cuenta antes de abrir el puerto 3000.
+En una instalación nueva, el primero que entra a Flood o a Jellyfin se convierte
+en administrador: crear las dos cuentas nada más arrancar.
