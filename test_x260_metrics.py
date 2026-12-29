@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import pathlib
 import tempfile
 import unittest
@@ -68,6 +69,30 @@ class ParseTest(unittest.TestCase):
             for name, config in (("vcs0-busy", 0x2000), ("rcs0-busy", 0), ("vcs0-wait", 1)):
                 pathlib.Path(root, name).write_text(f"config=0x{config:x}\n")
             self.assertEqual(m.gpu_engines(root), {"video": 0x2000, "3d": 0})
+
+    def gpu_with(self, value, device="0x1916"):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        pathlib.Path(root.name, "device").write_text(device + "\n")
+        with open(os.path.join(root.name, "resource0"), "wb") as f:
+            f.seek(m.GPU_TEMPERATURE)
+            f.write(value.to_bytes(4, "little"))
+            f.truncate(m.GPU_TEMPERATURE + 4096)
+        return root.name
+
+    def test_gpu_temperature(self):
+        self.assertEqual(m.gpu_temperature(self.gpu_with(0x2d)), 45)
+
+    def test_gpu_temperature_only_uses_the_documented_bits(self):
+        self.assertEqual(m.gpu_temperature(self.gpu_with(0xabcd002d)), 45)
+
+    def test_a_sleeping_gpu_has_no_temperature(self):
+        self.assertIsNone(m.gpu_temperature(self.gpu_with(0xffffffff)))
+        self.assertIsNone(m.gpu_temperature(self.gpu_with(0)))
+
+    def test_another_gpu_is_not_read(self):
+        self.assertIsNone(m.gpu_temperature(self.gpu_with(0x2d, "0x9a49")))
+        self.assertIsNone(m.gpu_temperature("/no-existe"))
 
     def test_a_machine_without_gpu_counters(self):
         self.assertEqual(m.gpu_engines("/no-existe"), {})

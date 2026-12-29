@@ -942,7 +942,7 @@
    "gridPos": {
     "x": 0,
     "y": 30,
-    "w": 12,
+    "w": 8,
     "h": 8
    },
    "fieldConfig": {
@@ -998,6 +998,55 @@
    ]
   },
   {
+   "id": 42,
+   "title": "Temperatura GPU",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "metrics"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 30,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "celsius",
+     "custom": {
+      "lineWidth": 1,
+      "fillOpacity": 10,
+      "showPoints": "never",
+      "spanNulls": false
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "metrics"
+     },
+     "expr": "x260_gpu_temperature_celsius",
+     "legendFormat": "Gráfica"
+    }
+   ],
+   "description": "Sensor propio de la gráfica. Va dentro del procesador, así que suele marcar casi lo mismo que él."
+  },
+  {
    "id": 16,
    "title": "Consumo",
    "type": "timeseries",
@@ -1006,9 +1055,9 @@
     "uid": "metrics"
    },
    "gridPos": {
-    "x": 12,
+    "x": 16,
     "y": 30,
-    "w": 12,
+    "w": 8,
     "h": 8
    },
    "fieldConfig": {

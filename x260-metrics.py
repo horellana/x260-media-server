@@ -6,7 +6,8 @@
 - Pausas de disco: mira /proc/diskstats cada segundo.  Las medias las ocultan.
 - Consumo (RAPL), que solo puede leer root.
 - Tiempo del procesador en cada estado de reposo (C1 a C10).
-- Tiempo que trabaja cada motor de la gráfica (contadores de i915, solo root).
+- Tiempo que trabaja cada motor de la gráfica (contadores de i915, solo root) y su
+  temperatura.
 - SMART, servicios de Shepherd y discos del pool.
 - Red: tráfico por servicio y bloqueos (contadores de nftables), y conexiones
   abiertas por servicio y dispositivo.
@@ -16,6 +17,7 @@ import ctypes
 import glob
 import ipaddress
 import json
+import mmap
 import os
 import pwd
 import re
@@ -31,6 +33,10 @@ SMART_RETRY = 86400
 SERVICES_EVERY = 60
 WRITE_EVERY = 15
 GPU = "/sys/bus/event_source/devices/i915"
+GPU_PCI = "/sys/class/drm/card0/device"
+# "PP1 (GT) temperature in degrees (C)", bits 7:0: registro 5980h de MCHBAR (Intel
+# 332688-003, 7.78), que la gráfica deja leer a partir de 0x140000.
+GPU_TEMPERATURE = 0x140000 + 0x5980
 # Motores de la gráfica: vcs lee y codifica vídeo; vecs lo escala.
 ENGINES = {"vcs0": "video", "vecs0": "escalado", "rcs0": "3d", "bcs0": "copia"}
 PORTS = {22: "ssh", 80: "web", 443: "web", 8096: "jellyfin"}
@@ -113,6 +119,24 @@ def gpu_engines(events):
         except OSError:
             pass
     return found
+
+
+def gpu_temperature(device=GPU_PCI):
+    """Grados de la gráfica, o None.  Linux no los publica para Skylake: se leen del
+    registro, sin escribir nunca, y solo en la gráfica del X260 (0x1916)."""
+    try:
+        if read(device + "/device").strip() != "0x1916":
+            return None
+        page = GPU_TEMPERATURE & ~(mmap.PAGESIZE - 1)
+        with open(device + "/resource0", "rb", buffering=0) as f, \
+             mmap.mmap(f.fileno(), mmap.PAGESIZE, prot=mmap.PROT_READ,
+                       offset=page) as registers, \
+             memoryview(registers) as raw, raw.cast("I") as words:
+            value = words[(GPU_TEMPERATURE - page) // 4]
+    except (OSError, ValueError):
+        return None
+    # Todo unos: la gráfica está apagada y no contesta.
+    return None if value in (0, 0xffffffff) else value & 0xff
 
 
 class Gpu:
@@ -384,6 +408,9 @@ def main():
                 if not gpu_failed:
                     print(f"gráfica: {error!r}", flush=True)
                 gpu_failed = True
+            degrees = gpu_temperature()
+            if degrees is not None:
+                out.append(("x260_gpu_temperature_celsius", {}, degrees))
             write(a.output, render(out + slow["smart"] + slow["services"] + slow["network"]))
         time.sleep(1)
 
