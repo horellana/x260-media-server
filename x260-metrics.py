@@ -6,17 +6,20 @@
 - Pausas de disco: mira /proc/diskstats cada segundo.  Las medias las ocultan.
 - Consumo (RAPL), que solo puede leer root.
 - Tiempo del procesador en cada estado de reposo (C1 a C10).
+- Tiempo que trabaja cada motor de la gráfica (contadores de i915, solo root).
 - SMART, servicios de Shepherd y discos del pool.
 - Red: tráfico por servicio y bloqueos (contadores de nftables), y conexiones
   abiertas por servicio y dispositivo.
 """
 import argparse
+import ctypes
 import glob
 import ipaddress
 import json
 import os
 import pwd
 import re
+import struct
 import subprocess
 import threading
 import time
@@ -27,6 +30,9 @@ SMART_SLOW = 10  # segundos; lo normal es menos de 1
 SMART_RETRY = 86400
 SERVICES_EVERY = 60
 WRITE_EVERY = 15
+GPU = "/sys/bus/event_source/devices/i915"
+# Motores de la gráfica: vcs lee y codifica vídeo; vecs lo escala.
+ENGINES = {"vcs0": "video", "vecs0": "escalado", "rcs0": "3d", "bcs0": "copia"}
 PORTS = {22: "ssh", 80: "web", 443: "web", 8096: "jellyfin"}
 
 
@@ -96,6 +102,44 @@ def idle_seconds(root="/sys/devices/system/cpu"):
         name = read(d + "/name")
         total[name] = total.get(name, 0) + int(read(d + "/time"))
     return {name: micros / 1e6 for name, micros in total.items()}
+
+
+def gpu_engines(events):
+    """{motor: número de su contador de tiempo ocupado}."""
+    found = {}
+    for engine, name in ENGINES.items():
+        try:
+            found[name] = int(read(f"{events}/{engine}-busy").split("=")[1], 16)
+        except OSError:
+            pass
+    return found
+
+
+class Gpu:
+    """Segundos de trabajo de cada motor.  No hay archivo en /sys que lo diga: se
+    pide al kernel con perf_event_open, que Python no trae."""
+
+    def __init__(self, device=GPU):
+        self.device, self.counters = device, {}
+
+    def open(self):
+        kind = int(read(self.device + "/type"))
+        libc = ctypes.CDLL(None, use_errno=True)
+        for name, config in gpu_engines(self.device + "/events").items():
+            # struct perf_event_attr: tipo, tamaño y contador; lo demás, a cero.
+            attr = struct.pack("IIQ", kind, 112, config).ljust(112, b"\0")
+            # 298: perf_event_open en x86_64.  Todo el equipo (-1), desde la CPU 0.
+            fd = libc.syscall(298, ctypes.create_string_buffer(attr, 112), -1, 0, -1, 8)
+            if fd < 0:
+                raise OSError(ctypes.get_errno(), "perf_event_open " + name)
+            self.counters[name] = fd
+
+    def sample(self):
+        # El driver puede cargar después que este programa: se reintenta.
+        if not self.counters and os.path.exists(self.device):
+            self.open()
+        return {name: struct.unpack("Q", os.read(fd, 8))[0] / 1e9
+                for name, fd in self.counters.items()}
 
 
 def parse_smart(text):
@@ -263,6 +307,7 @@ def main():
     for name in ("smartctl", "herd", "nft", "services", "pool", "pool-disks"):
         p.add_argument("--" + name, required=True)
     a = p.parse_args()
+    gpu, gpu_failed = Gpu(), False
     stalls, energy, slow = Stalls(), Energy(), {"smart": [], "services": [], "network": []}
 
     checker = Smart(lambda disk, *options: run(
@@ -332,6 +377,13 @@ def main():
                     for k, v in energy.total.items()]
             out += [("x260_cpu_idle_seconds_total", {"state": k}, v)
                     for k, v in idle_seconds().items()]
+            try:
+                out += [("x260_gpu_busy_seconds_total", {"engine": k}, v)
+                        for k, v in gpu.sample().items()]
+            except OSError as error:
+                if not gpu_failed:
+                    print(f"gráfica: {error!r}", flush=True)
+                gpu_failed = True
             write(a.output, render(out + slow["smart"] + slow["services"] + slow["network"]))
         time.sleep(1)
 

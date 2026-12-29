@@ -501,7 +501,7 @@
    "gridPos": {
     "x": 0,
     "y": 13,
-    "w": 12,
+    "w": 8,
     "h": 8
    },
    "fieldConfig": {
@@ -604,6 +604,57 @@
    "description": "Trabajo real, por tipo. La espera de disco va aparte, como línea: el procesador está libre mientras tanto."
   },
   {
+   "id": 41,
+   "title": "Uso de la gráfica",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "metrics"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 13,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "custom": {
+      "lineWidth": 1,
+      "fillOpacity": 15,
+      "showPoints": "never",
+      "spanNulls": false
+     },
+     "min": 0,
+     "max": 100
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "metrics"
+     },
+     "expr": "100 * rate(x260_gpu_busy_seconds_total[$__rate_interval])",
+     "legendFormat": "{{engine}}"
+    }
+   ],
+   "description": "Tiempo ocupado de cada motor. Jellyfin usa el de vídeo para leer y codificar, y el de escalado para cambiar el tamaño."
+  },
+  {
    "id": 11,
    "title": "Memoria",
    "type": "timeseries",
@@ -612,9 +663,9 @@
     "uid": "metrics"
    },
    "gridPos": {
-    "x": 12,
+    "x": 16,
     "y": 13,
-    "w": 12,
+    "w": 8,
     "h": 8
    },
    "fieldConfig": {

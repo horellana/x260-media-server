@@ -63,6 +63,16 @@ class ParseTest(unittest.TestCase):
     def test_idle_time_without_cpuidle(self):
         self.assertEqual(m.idle_seconds("/no-existe"), {})
 
+    def test_gpu_engines(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name, config in (("vcs0-busy", 0x2000), ("rcs0-busy", 0), ("vcs0-wait", 1)):
+                pathlib.Path(root, name).write_text(f"config=0x{config:x}\n")
+            self.assertEqual(m.gpu_engines(root), {"video": 0x2000, "3d": 0})
+
+    def test_a_machine_without_gpu_counters(self):
+        self.assertEqual(m.gpu_engines("/no-existe"), {})
+        self.assertEqual(m.Gpu("/no-existe").sample(), {})
+
     def test_services(self):
         text = ("Started:\n + jellyfin\n + pool\nStopped:\n - flood\n"
                 "One-shot:\n * sysctl\n")
