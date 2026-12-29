@@ -16,8 +16,8 @@ el X260 por SSH (`ssh x260`, definido en el repositorio `guix-home`).
 
 ## Reglas
 
-- **El SSH por cable es la única vía de acceso.** Wi-Fi y Bluetooth están
-  bloqueados. Todo cambio en red, firewall, `sshd`, kernel o arranque se prueba
+- **El SSH por cable es la única vía de acceso.** No hay Wi-Fi ni
+  Bluetooth. Todo cambio en red, firewall, `sshd`, kernel o arranque se prueba
   antes en una VM; si sale mal, alguien tiene que ir físicamente al equipo.
 - Pedir confirmación antes de reiniciar el X260: corta las sesiones SSH y las
   transferencias.
@@ -55,6 +55,29 @@ en orden:
 3. Aplicar en el X260 y comprobar `sudo herd status`. `reconfigure` no reinicia
    los servicios en marcha: por ejemplo, un cambio de firewall no surte efecto
    hasta `sudo herd restart nftables`.
+
+## Kernel propio (`linux-x260`)
+
+Cómo se compila, publica y actualiza: `kernel/README.md`.
+
+- **Estado (2026-12-29)**: publicado y probado solo en VM. `x260.scm` de `master` aún usa el
+  de nonguix; el cambio está en la rama local `instalar-kernel` y se sube cuando se
+  compruebe en el X260. Hasta entonces `/etc/guix-system` puede no coincidir con `master`.
+  Quitar este punto después.
+- **Solo trae lo que el servidor usa**, por decisión del usuario. No tiene Wi-Fi, Bluetooth,
+  cámara, KVM, NAT, túneles, servidor NFS, `loop` ni tarjetas SD. Si algo nuevo falla sin
+  motivo claro, comprobar primero si le falta un driver u opción.
+- **No quitar por parecer sobrantes**: `af_packet` (sin él no hay DHCP), NTFS y exFAT (para
+  leer discos ajenos), `r8152` (red USB si falla el puerto), virtio y el soporte de AMD
+  (para las pruebas en VM). Al añadir algo imprescindible, apuntarlo también en
+  `required-options.txt`: si falta, no compila.
+- **Al cambiar la clave o la dirección de los sustitutos, reconfigurar dos veces**: primero
+  con el kernel que ya está en marcha y `sudo herd restart guix-daemon`; después con el
+  nuevo. El demonio no acepta la clave hasta entonces, y el X260 compilaría el kernel.
+- **`modprobe` a mano no encuentra módulos**: en Guix no están en `/lib/modules`. Usar
+  `LINUX_MODULE_DIRECTORY=/run/booted-system/kernel/lib/modules`.
+- **Las VM no prueban** la gráfica, el consumo, los sensores ni la numeración de los puertos
+  SATA (`host0` en TLP): comprobarlos en el X260 después de reiniciar.
 
 ## Decisiones que parecen raras pero tienen motivo
 
