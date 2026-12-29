@@ -453,7 +453,13 @@ default_home_dashboard_path = " (local-file "grafana-x260.json") "
    (service prometheus-node-exporter-service-type
             (prometheus-node-exporter-configuration
              (web-listen-address "127.0.0.1:9100")
-             (textfile-directory %textfile-directory)))
+             (textfile-directory %textfile-directory)
+             ;; Linux cuenta como descartadas las tramas de pausa de Ethernet, que
+             ;; no llevan datos.  Con esto el panel puede restarlas.
+             (extra-options
+              '("--collector.ethtool"
+                "--collector.ethtool.device-include=^en"
+                "--collector.ethtool.metrics-include=flow_control"))))
    (simple-service 'monitoring-accounts account-service-type
                    (append-map
                     (lambda (name)

@@ -1309,7 +1309,7 @@
   },
   {
    "id": 27,
-   "title": "Errores y paquetes descartados",
+   "title": "Errores, descartes y pausas",
    "type": "timeseries",
    "datasource": {
     "type": "prometheus",
@@ -1360,10 +1360,20 @@
       "type": "prometheus",
       "uid": "metrics"
      },
-     "expr": "rate(node_network_receive_drop_total{device!=\"lo\"}[$__rate_interval])",
+     "expr": "clamp_min(rate(node_network_receive_drop_total{device!=\"lo\"}[$__rate_interval]) - (rate(node_ethtool_received_flow_control_xon[$__rate_interval]) + rate(node_ethtool_received_flow_control_xoff[$__rate_interval])), 0)",
      "legendFormat": "{{device}} descartados"
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "metrics"
+     },
+     "expr": "rate(node_ethtool_received_flow_control_xon[$__rate_interval]) + rate(node_ethtool_received_flow_control_xoff[$__rate_interval])",
+     "legendFormat": "{{device}} pausas"
     }
-   ]
+   ],
+   "description": "Las pausas las pide el router cuando el X260 envía más rápido de lo que él puede entregar, por ejemplo a una tele a 100 Mbit/s. Son normales y no pierden datos; ya están restadas de los descartados."
   },
   {
    "id": 31,
