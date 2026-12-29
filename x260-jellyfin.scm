@@ -31,7 +31,8 @@
 (define %jellyfin-libraries
   '(("Series" "tvshows" "torrents/completed/tv" "media/series")
     ("Películas" "movies" "torrents/completed/movies" "media/peliculas")
-    ("Música" "music" "torrents/completed/musica" "media/musica")))
+    ;; mixed: con la misma etiqueta llegan películas y series.
+    ("Anime" "mixed" "torrents/completed/anime")))
 
 ;; jellyfin-setup ESTADO POOL ORDEN...: deja Jellyfin configurado y ejecuta ORDEN.
 ;; Impone la conversión por hardware y crea las bibliotecas que falten; las que ya
