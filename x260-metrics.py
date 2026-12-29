@@ -23,6 +23,8 @@ import time
 
 STALL = 2  # segundos sin completar nada, con operaciones pendientes
 SMART_EVERY = 600
+SMART_SLOW = 10  # segundos; lo normal es menos de 1
+SMART_RETRY = 86400
 SERVICES_EVERY = 60
 WRITE_EVERY = 15
 PORTS = {22: "ssh", 80: "web", 443: "web", 8096: "jellyfin"}
@@ -98,7 +100,7 @@ def idle_seconds(root="/sys/devices/system/cpu"):
 
 def parse_smart(text):
     """[(métrica, etiquetas, valor)] a partir de `smartctl -j`."""
-    data, out = json.loads(text), []
+    data, out = json.loads(text or "{}"), []
     if "passed" in data.get("smart_status", {}):
         out.append(("x260_smart_passed", {}, int(data["smart_status"]["passed"])))
     if "current" in data.get("temperature", {}):
@@ -111,6 +113,35 @@ def parse_smart(text):
             out.append(("x260_smart_attribute", {"id": row["id"], "name": row["name"]},
                         row["raw"]["value"]))
     return out
+
+
+class Smart:
+    """Pregunta la salud de los discos sin insistir con los que no contestan.
+
+    Hay adaptadores USB que dejan la orden colgada 60 s, hasta que el kernel los
+    reinicia.  A esos no se les vuelve a preguntar en un día o hasta que se
+    reconecten (cambia su número de secuencia).
+    """
+
+    def __init__(self, ask, clock=time.monotonic):
+        self.ask, self.clock, self.resume = ask, clock, {}
+
+    def poll(self, disk, sequence):
+        key = (disk, sequence)
+        if self.clock() < self.resume.get(key, 0):
+            return []
+        # Algunos adaptadores USB no se reconocen solos y hay que decir "sat".
+        for options in ((), ("-d", "sat")):
+            start = self.clock()
+            found = parse_smart(self.ask(disk, *options))
+            seconds = self.clock() - start
+            if seconds > SMART_SLOW:
+                self.resume[key] = self.clock() + SMART_RETRY
+                print(f"{disk} tardó {seconds:.0f} s en contestar a SMART; "
+                      "no le pregunto más en un día", flush=True)
+            if found or seconds > SMART_SLOW:
+                return found
+        return []
 
 
 def parse_services(text):
@@ -205,9 +236,13 @@ def write(path, text):
     os.rename(path + ".new", path)
 
 
-def run(*command):
+def run(*command, timeout=60):
     # smartctl usa su código de salida para avisos; lo que importa es el texto.
-    return subprocess.run(command, capture_output=True, text=True, timeout=60).stdout
+    try:
+        return subprocess.run(command, capture_output=True, text=True,
+                              timeout=timeout).stdout
+    except subprocess.TimeoutExpired:
+        return ""
 
 
 def every(seconds, function):
@@ -230,14 +265,18 @@ def main():
     a = p.parse_args()
     stalls, energy, slow = Stalls(), Energy(), {"smart": [], "services": [], "network": []}
 
+    checker = Smart(lambda disk, *options: run(
+        a.smartctl, "-j", "-i", "-H", "-A", *options, "/dev/" + disk))
+
     def smart():
         out = []
         for disk in parse_diskstats(read("/proc/diskstats")):
             label = {"disk": disk_names().get(disk, disk)}
-            command = (a.smartctl, "-j", "-i", "-H", "-A", "/dev/" + disk)
-            # Algunos adaptadores USB no se reconocen solos y hay que decir "sat".
-            found = parse_smart(run(*command)) or parse_smart(run(*command, "-d", "sat"))
-            out += [(n, {**label, **l}, v) for n, l, v in found]
+            try:
+                sequence = read(f"/sys/block/{disk}/diskseq")
+            except OSError:  # lo acaban de desconectar
+                continue
+            out += [(n, {**label, **l}, v) for n, l, v in checker.poll(disk, sequence)]
         slow["smart"] = out
 
     def services():

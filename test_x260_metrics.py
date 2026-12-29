@@ -83,6 +83,47 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(m.parse_smart("{}"), [])
 
 
+class SmartTest(unittest.TestCase):
+    GOOD = json.dumps({"smart_status": {"passed": True}})
+
+    def setUp(self):
+        self.now, self.asked, self.answers = 0, [], {}
+        self.smart = m.Smart(self.ask, lambda: self.now)
+
+    def ask(self, disk, *options):
+        self.asked.append((disk, *options))
+        seconds, text = self.answers[(disk, *options)]
+        self.now += seconds
+        return text
+
+    def test_a_disk_that_needs_sat(self):
+        self.answers = {("sdb",): (0.1, "{}"), ("sdb", "-d", "sat"): (0.1, self.GOOD)}
+        self.assertEqual(self.smart.poll("sdb", "1"), [("x260_smart_passed", {}, 1)])
+
+    def test_a_disk_that_hangs_is_left_alone_for_a_day(self):
+        self.answers = {("sdb",): (60, "")}
+        for _ in range(3):
+            self.assertEqual(self.smart.poll("sdb", "1"), [])
+        self.assertEqual(self.asked, [("sdb",)])
+        self.now += m.SMART_RETRY
+        self.smart.poll("sdb", "1")
+        self.assertEqual(len(self.asked), 2)
+
+    def test_a_disk_that_hangs_does_not_silence_the_others(self):
+        self.answers = {("sdb",): (60, ""), ("sda",): (0.1, self.GOOD)}
+        self.smart.poll("sdb", "1")
+        self.assertTrue(self.smart.poll("sda", "0"))
+
+    def test_a_reconnected_disk_is_asked_again(self):
+        self.answers = {("sdb",): (60, "")}
+        self.smart.poll("sdb", "1")
+        self.answers = {("sdb",): (0.1, self.GOOD)}
+        self.assertTrue(self.smart.poll("sdb", "2"))
+
+    def test_a_command_that_never_ends_gives_no_text(self):
+        self.assertEqual(m.run("sleep", "5", timeout=0.1), "")
+
+
 class NetworkTest(unittest.TestCase):
     HEAD = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid\n"
     REST = " 00000000:00000000 00:00000000 00000000 "
