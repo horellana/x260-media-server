@@ -58,7 +58,9 @@ En orden:
    ```
 
    Añadir al script de la VM `-netdev user,id=n,hostfwd=tcp:127.0.0.1:2222-:22
-   -device e1000e,netdev=n` y al menos `-m 2048`.
+   -device e1000e,netdev=n` `-m 6000`, y `-vga cirrus`.
+   Con menos memoria o sin gráfica, Jellyfin se reinicia sin parar aunque `herd status` lo
+   dé por arrancado: comprobar que responde en `/System/Info/Public`.
 3. Aplicar en el X260 y comprobar `sudo herd status`. `reconfigure` no reinicia
    los servicios en marcha: por ejemplo, un cambio de firewall no surte efecto
    hasta `sudo herd restart nftables`.
@@ -129,6 +131,10 @@ Cómo se compila, publica y actualiza: `kernel/README.md`.
 - **`intel-media-driver/nonfree`**: en esta gráfica (Skylake) la versión libre solo
   codifica H.264 con calidad fija y Jellyfin pide un caudal concreto, así que la
   conversión por hardware fallaría.
+- **Todo lo que la gráfica pueda hacer, lo hace ella** (decisión del usuario): vídeo y
+  miniaturas. `jellyfin-setup` lo impone en cada arranque, porque las miniaturas llevan un
+  ajuste aparte en `system.xml` que viene desactivado. Skylake no puede con HEVC de 10 bits
+  (casi todo el 4K), VP9, AV1 ni pasar HDR a SDR: eso va por CPU.
 - **DHT y PEX desactivados, puerto fijo**: decisión del usuario; no cambiarlo
   sin preguntar.
 - **`router-sync` hace un solo intento de contraseña**: la cuenta del router es

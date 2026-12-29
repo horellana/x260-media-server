@@ -21,6 +21,8 @@
 (define %vaapi-device "/dev/dri/renderD128")
 
 ;; Lo que la gráfica (Skylake) descodifica por hardware.  HEVC, solo de 8 bits.
+;; Codifica H.264 y MJPEG (miniaturas).  No puede con HEVC de 10 bits, VP9, AV1 ni la
+;; conversión de HDR a SDR: probado con ffmpeg el 2026-12-29.
 (define %vaapi-codecs '("h264" "hevc" "mpeg2video" "vc1" "vp8"))
 
 ;; Bibliotecas: nombre, tipo de Jellyfin y carpetas dentro del pool.  Las de
@@ -57,37 +59,52 @@
                         (display "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" port)
                         (sxml->xml sxml port))))
 
-         (define (configure-encoding file)
-           (define settings
-             '((HardwareAccelerationType "vaapi")
-               (VaapiDevice #$%vaapi-device)
-               (EnableDecodingColorDepth10Hevc "false")
-               (HardwareDecodingCodecs
-                #$@(map (lambda (codec) #~(string #$codec)) %vaapi-codecs))))
+         (define %encoding
+           '((HardwareAccelerationType "vaapi")
+             (VaapiDevice #$%vaapi-device)
+             (EnableHardwareEncoding "true")
+             (EnableDecodingColorDepth10Hevc "false")
+             (HardwareDecodingCodecs
+              #$@(map (lambda (codec) #~(string #$codec)) %vaapi-codecs))))
+
+         ;; Miniaturas de la barra de tiempo: ajuste aparte.  Con la CPU, una película
+         ;; tarda hora y media.
+         (define %trickplay
+           '((EnableHwAcceleration "true")
+             (EnableHwEncoding "true")))
+
+         ;; Impone SETTINGS en FILE, dentro del elemento SECTION.  Si FILE no existe, lo
+         ;; crea con ROOT; Jellyfin completa el resto con sus valores.
+         (define (configure file root section settings)
            (define (->xml sxml)
              (call-with-output-string (lambda (port) (sxml->xml sxml port))))
            (if (file-exists? file)
                (let* ((old (call-with-input-file file get-string-all))
-                      (new (fold-settings settings ->xml old)))
+                      (new (fold-settings settings ->xml old
+                                         (string-append "</" (symbol->string section)
+                                                        ">"))))
                  (unless (string=? old new)
                    (save file (lambda (port) (display new port)))))
-               (save-xml file `(EncodingOptions ,@settings))))
+               (save-xml file (if (eq? root section)
+                                  `(,root ,@settings)
+                                  `(,root (,section ,@settings))))))
 
-         (define (fold-settings settings ->xml text)
+         (define (fold-settings settings ->xml text closing)
            (match settings
              (() text)
              (((and setting (name . _)) . rest)
               (let* ((tag (symbol->string name))
                      (rx (string-append "<" tag "( */>|>[^\x01]*</" tag ">)"))
                      (m (string-match rx text))
-                     (end (string-contains text "</EncodingOptions>")))
+                     (end (string-contains text closing)))
                 (fold-settings
                  rest ->xml
                  (cond (m (string-append (match:prefix m) (->xml setting)
                                          (match:suffix m)))
                        (end (string-append (substring text 0 end) (->xml setting)
                                            (substring text end)))
-                       (else text)))))))
+                       (else text))
+                 closing)))))
 
          (define (create-library root pool library)
            (match library
@@ -122,7 +139,10 @@
               ;; Un fallo aquí no debe impedir que Jellyfin arranque.
               (catch #t
                 (lambda ()
-                  (configure-encoding (string-append state "/config/encoding.xml"))
+                  (configure (string-append state "/config/encoding.xml")
+                             'EncodingOptions 'EncodingOptions %encoding)
+                  (configure (string-append state "/config/system.xml")
+                             'ServerConfiguration 'TrickplayOptions %trickplay)
                   (for-each (lambda (library) (create-library root pool library))
                             '#$%jellyfin-libraries))
                 (lambda (key . args)
