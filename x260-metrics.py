@@ -5,6 +5,7 @@
 
 - Pausas de disco: mira /proc/diskstats cada segundo.  Las medias las ocultan.
 - Consumo (RAPL), que solo puede leer root.
+- Tiempo del procesador en cada estado de reposo (C1 a C10).
 - SMART, servicios de Shepherd y discos del pool.
 - Red: tráfico por servicio y bloqueos (contadores de nftables), y conexiones
   abiertas por servicio y dispositivo.
@@ -84,6 +85,15 @@ class Energy:
         self.last[domain] = value
         step = value - before if value >= before else maximum - before + value
         self.total[domain] = self.total.get(domain, 0) + step
+
+
+def idle_seconds(root="/sys/devices/system/cpu"):
+    """{estado: segundos en reposo, sumando todos los procesadores}."""
+    total = {}
+    for d in glob.glob(root + "/cpu[0-9]*/cpuidle/state[0-9]*"):
+        name = read(d + "/name")
+        total[name] = total.get(name, 0) + int(read(d + "/time"))
+    return {name: micros / 1e6 for name, micros in total.items()}
 
 
 def parse_smart(text):
@@ -281,6 +291,8 @@ def main():
                          round(stalls.seconds[d], 1))]
             out += [("x260_energy_joules_total", {"domain": k}, v / 1e6)
                     for k, v in energy.total.items()]
+            out += [("x260_cpu_idle_seconds_total", {"state": k}, v)
+                    for k, v in idle_seconds().items()]
             write(a.output, render(out + slow["smart"] + slow["services"] + slow["network"]))
         time.sleep(1)
 

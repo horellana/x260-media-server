@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import pathlib
+import tempfile
 import unittest
 
 spec = importlib.util.spec_from_file_location(
@@ -47,6 +48,20 @@ class ParseTest(unittest.TestCase):
         for value in (90, 95, 5):
             e.sample("psys", value, 100)
         self.assertEqual(e.total["psys"], 15)
+
+    def test_idle_time_adds_all_the_processors_in_seconds(self):
+        with tempfile.TemporaryDirectory() as root:
+            for cpu, state, name, time in (("cpu0", "state0", "POLL", 9),
+                                           ("cpu0", "state8", "C10", 1500000),
+                                           ("cpu1", "state8", "C10", 500000)):
+                d = pathlib.Path(root, cpu, "cpuidle", state)
+                d.mkdir(parents=True)
+                (d / "name").write_text(name + "\n")
+                (d / "time").write_text(f"{time}\n")
+            self.assertEqual(m.idle_seconds(root), {"POLL": 9e-06, "C10": 2.0})
+
+    def test_idle_time_without_cpuidle(self):
+        self.assertEqual(m.idle_seconds("/no-existe"), {})
 
     def test_services(self):
         text = ("Started:\n + jellyfin\n + pool\nStopped:\n - flood\n"
