@@ -21,3 +21,30 @@ jobs:
         run: kernel/ci/setup-guix.sh
       - name: Run the tests
         run: kernel/tests/run.sh
+      - name: Check the firewall rules
+        run: tests/firewall.sh
+  # The whole system of the X260, built but not installed.
+  system:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Guix
+        run: kernel/ci/setup-guix.sh
+      # The commit id pins the contents.
+      - name: Get the nonguix channel
+        run: |
+          git init -q "$RUNNER_TEMP/nonguix"
+          cd "$RUNNER_TEMP/nonguix"
+          timeout 300 git fetch -q --depth 1 https://gitlab.com/nonguix/nonguix \
+            "$(<"$GITHUB_WORKSPACE/ci/nonguix.commit")"
+          git checkout -q FETCH_HEAD
+      - name: Trust the substitutes that the X260 trusts
+        run: |
+          for key in nonguix-signing-key.pub kernel/keys/substitutes.pub; do
+            sudo "$(command -v guix)" archive --authorize <<<"$(<"$key")"
+          done
+      - name: Build the system
+        run: tests/build-system.sh "$RUNNER_TEMP/nonguix"

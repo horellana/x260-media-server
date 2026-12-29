@@ -32,11 +32,18 @@ el X260 por SSH (`ssh x260`, definido en el repositorio `guix-home`).
 
 ## Comprobar cambios
 
-Tests: `kernel/tests/run.sh` (los mismos que en GitHub). Arranque del kernel en una VM:
-`kernel/scripts/boot-test.sh`. Para el resto,
-en orden:
+En cada push, GitHub ejecuta `kernel/tests/run.sh` (scripts, workflows y Python),
+`tests/firewall.sh` (reglas válidas; solo funciona allí) y `tests/build-system.sh` (compila
+`x260.scm` entero). Si cambian el kernel o el firewall, también
+`kernel/scripts/boot-test.sh`: arranca el kernel en una VM antes de publicarlo. **El CI no
+arranca los servicios** (rtorrent, Jellyfin, Grafana…): eso se prueba a mano.
 
-1. `guix system build x260.scm`.
+El CI usa el Guix de `kernel/ci/channels.lock` y el nonguix de `ci/nonguix.commit`, no los
+del X260. Si `x260.scm` necesita algo más nuevo de nonguix, cambiar ese commit.
+
+En orden:
+
+1. `tests/build-system.sh`.
 2. VM con `guix system vm`. `x260.scm` usa un GRUB EFI que ese comando rechaza,
    así que hace falta un archivo temporal que lo herede (fuera del repositorio):
 

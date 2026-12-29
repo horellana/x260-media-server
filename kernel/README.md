@@ -26,8 +26,8 @@ sus tests detallados; aquí se prueba lo que cambia y el recorrido completo.
 
 | Workflow | Cuándo | Qué hace |
 |---|---|---|
-| `ci` | en cada push o PR | `kernel/tests/run.sh` |
-| `kernel-build` | cuando cambia el kernel, o a mano | compila y, en `master`, publica |
+| `ci` | en cada push o PR | `kernel/tests/run.sh`, las reglas del firewall y el sistema completo |
+| `kernel-build` | cuando cambia el kernel o el firewall, o a mano | compila, arranca en una VM y, en `master`, publica |
 | `kernel-update` | cada día | busca una versión nueva, la compila, la arranca en una VM, la publica y la sube a `master` |
 | `kernel-newest-guix` | cada 6 horas | lo mismo que `kernel-build` para el Guix más reciente, si cambia el resultado |
 

@@ -10,6 +10,10 @@ on:
       - kernel/ci/image.lock
       - kernel/ci/setup-guix.sh
       - kernel/scripts/check-build.sh
+      - kernel/scripts/boot-test.sh
+      - kernel/tests/boot-os.scm
+      - kernel/tests/boot-checks.sh
+      - x260-nftables.ruleset
       - kernel/scripts/reuse-kernel.sh
       - kernel/scripts/export-kernel.sh
       - kernel/scripts/make-substitute-site.sh
@@ -27,6 +31,10 @@ on:
       - kernel/ci/image.lock
       - kernel/ci/setup-guix.sh
       - kernel/scripts/check-build.sh
+      - kernel/scripts/boot-test.sh
+      - kernel/tests/boot-os.scm
+      - kernel/tests/boot-checks.sh
+      - x260-nftables.ruleset
       - kernel/scripts/reuse-kernel.sh
       - kernel/scripts/export-kernel.sh
       - kernel/scripts/make-substitute-site.sh
@@ -75,6 +83,9 @@ jobs:
         run: |
           out=$(guix build --cores=0 -L "$PWD/kernel/channel" linux-x260)
           kernel/scripts/check-build.sh "$out"
+      # Nothing is published unless it boots.
+      - name: Boot the kernel
+        run: kernel/scripts/boot-test.sh
       - name: Export the kernel
         run: kernel/scripts/export-kernel.sh "$RUNNER_TEMP/kernel"
       - name: Report where the kernel came from

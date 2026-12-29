@@ -14,6 +14,9 @@ echo "== shellcheck"
 shellcheck -x -P kernel -P SCRIPTDIR kernel/scripts/*.sh kernel/scripts/lib/*.sh \
   kernel/ci/*.sh kernel/tests/run.sh kernel/tests/test-*.sh kernel/channel/x260/aux-files/*.sh
 shellcheck -s bash kernel/tests/boot-checks.sh
+# Los de la raíz: pool-disks.sh es sh; a los demás los ejecuta bash y no llevan "#!".
+shellcheck pool-disks.sh tests/*.sh
+shellcheck -s bash torrent-finished.sh wait-for-network.sh web-certificate.sh
 echo "== actionlint"
 actionlint
 echo "== python"
