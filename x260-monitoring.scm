@@ -108,6 +108,9 @@ sources:
       - /var/lib/jellyfin/log/log_*.log
     read_from: beginning
     ignore_older_secs: 86400
+    # Busca archivos nuevos cada 15 s, no cada segundo.  Los ya abiertos los sigue
+    # leyendo igual.
+    glob_minimum_cooldown_ms: 15000
 transforms:
   parse:
     type: remap
@@ -382,6 +385,8 @@ default_home_dashboard_path = " (local-file "grafana-x260.json") "
                     (map (lambda (file)
                            (file-system-mapping (source file) (target source)))
                          read-only))
+   #:preserved-environment-variables
+   (cons "GOMAXPROCS" %default-preserved-environment-variables)
    #:namespaces (delq 'net %namespaces)))
 
 (define (daemon name documentation requirement command)
@@ -394,7 +399,9 @@ default_home_dashboard_path = " (local-file "grafana-x260.json") "
              #:user #$name #:group #$name
              #:directory "/"
              #:file-creation-mask #o077
-             #:environment-variables '()
+             ;; Un solo hilo de trabajo: con varios, los programas en Go los
+             ;; despiertan unos a otros cientos de veces por segundo sin hacer nada.
+             #:environment-variables '("GOMAXPROCS=1")
              #:log-file #$(string-append "/var/log/" name ".log")))
    (stop #~(make-kill-destructor #:grace-period 20))))
 
@@ -440,7 +447,7 @@ default_home_dashboard_path = " (local-file "grafana-x260.json") "
                                   (list "/var/log" "/var/lib/jellyfin/log"
                                         vector.yaml)))
                        #:namespaces (fold delq %namespaces '(net user)))
-                    "--quiet" "--config" #$vector.yaml)
+                    "--quiet" "--threads" "1" "--config" #$vector.yaml)
               #:directory "/"
               #:environment-variables '()
               #:log-file "/var/log/vector.log"))
