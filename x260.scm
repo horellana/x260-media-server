@@ -145,9 +145,11 @@
                ;; ASPM lo controla la BIOS, que ya activa L1 en cada enlace.
                (pcie-aspm-on-ac "default")
                (pcie-aspm-on-bat "default")
-               ;; No usar min_power: puede corromper datos en algunos SSD.
-               (sata-linkpwr-on-ac "med_power_with_dipm")
-               (sata-linkpwr-on-bat "med_power_with_dipm")
+               ;; Sin ahorro en el enlace SATA, por prudencia: el SSD (Kingston A400)
+               ;; se congelaba 13-17 s al leer datos antiguos y el 2026-12-28 llegó a
+               ;; 37 s.  Quitar el ahorro no lo arregló: no era la causa.
+               (sata-linkpwr-on-ac "max_performance")
+               (sata-linkpwr-on-bat "max_performance")
                ;; host0 está vacío y rechaza el ajuste; si no se excluye, TLP
                ;; tampoco lo aplica al SSD (host1).
                (sata-linkpwr-blacklist "host0")
