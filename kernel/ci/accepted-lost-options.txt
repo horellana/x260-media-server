@@ -1,0 +1,6 @@
+# Options that a new kernel series may lose without stopping the update, one
+# CONFIG_X per line, with the reason in a comment.
+
+# Connector detection of phones and tablets. The X260 loads no driver that uses
+# it; from 7.4 on, configure.sh drops it because modules.list does not name it.
+CONFIG_EXTCON

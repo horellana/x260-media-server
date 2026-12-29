@@ -1,0 +1,98 @@
+# Módulos del kernel del X260.  Lo que no esté aquí ni en builtin-options.list no se
+# compila.  Sus dependencias se añaden solas.
+
+# Red por cable: la única vía de acceso
+e1000e
+# Sin esto no hay DHCP
+af_packet
+# Adaptadores de red USB corrientes, por si falla el puerto
+r8152
+cdc_ether
+
+# Gráfica (conversión de vídeo de Jellyfin) y HDMI
+i915
+video
+backlight
+
+# Audio: no se usa, pero el equipo gasta menos con el driver puesto
+snd_hda_intel
+snd_hda_codec_alc269
+snd_hda_codec_intelhdmi
+snd_hda_codec_generic
+
+# Placa
+i2c_i801
+mei_me
+intel_pch_thermal
+intel_pmc_core
+iTCO_wdt
+rtc_cmos
+nvram
+wmi
+intel_xhci_usb_role_switch
+efi_pstore
+# Lector SD: no se usa, pero sin su driver el procesador no entra en reposo profundo
+rtsx_pci
+rtsx_pci_sdmmc
+
+# ThinkPad: umbrales de batería, ventilador y temperaturas
+thinkpad_acpi
+think_lmi
+battery
+ac
+button
+thermal
+processor
+fan
+
+# Procesador: temperatura, consumo y cifrado por hardware
+coretemp
+x86_pkg_temp_thermal
+intel_powerclamp
+intel_tcc_cooling
+intel_rapl_msr
+intel_rapl_common
+msr
+aesni_intel
+
+# Teclado USB; el del portátil va dentro del kernel
+usbhid
+hid_generic
+
+# Sistemas de archivos: EFI, mergerfs y discos ajenos
+vfat
+nls_cp437
+nls_iso8859_1
+nls_utf8
+efivarfs
+fuse
+ntfs3
+exfat
+
+# Swap comprimida
+zram
+zstd
+
+# Firewall y contadores de tráfico
+nf_tables
+nf_conntrack
+nft_ct
+nft_log
+nft_limit
+nf_log_syslog
+# Conexiones por servicio (ss), para Grafana
+tcp_diag
+udp_diag
+inet_diag
+
+# Probar este sistema en una VM (guix system vm); en el X260 no se cargan
+overlay
+virtio_pci
+virtio_blk
+virtio_net
+virtio_console
+virtio_rng
+9p
+9pnet
+9pnet_virtio
+cirrus_qemu

@@ -32,8 +32,8 @@ el X260 por SSH (`ssh x260`, definido en el repositorio `guix-home`).
 
 ## Comprobar cambios
 
-Tests: `guix shell python -- python3 -m unittest test_router_ipv6_sync
-test_x260_metrics`. Para el resto,
+Tests: `kernel/tests/run.sh` (los mismos que en GitHub). Arranque del kernel en una VM:
+`kernel/scripts/boot-test.sh`. Para el resto,
 en orden:
 
 1. `guix system build x260.scm`.
@@ -125,6 +125,16 @@ en orden:
 - **El log de nginx no guarda los parámetros de la dirección**: Jellyfin pone ahí la
   clave de sesión. Lleva un `id` porque Loki descarta las líneas idénticas.
 - **Sin HSTS**: si fallara el certificado, los navegadores no dejarían entrar.
+- **Kernel propio con el arranque dentro (SATA, USB, ext4)**: no depende del initrd y el
+  mismo sistema arranca desde un disco USB si muere el interno. El resto son módulos.
+  Partir siempre de la configuración de Guix al regenerarla: `x260.defconfig` ya no
+  tiene los drivers quitados y no puede devolverlos.
+- **`drivetemp` dentro del kernel**: como módulo nada lo carga y Grafana se quedaría sin
+  la temperatura de los discos, sin ningún error.
+- **El bot del kernel no firma sus commits**: el X260 no usa este repositorio como canal
+  de Guix, así que nadie comprobaría la firma. Lo que protege es la firma del kernel.
+- **Sin optimizar para Skylake**: el kernel se compila en otro equipo (AMD); no usar
+  `-march=native`.
 - **rtorrent con nice 19**: es un proceso de fondo.
 
 ## rtorrent 0.16
@@ -140,7 +150,10 @@ IP del equipo.
 
 ## Actualizar
 
-- **Sistema, kernel y rtorrent**: `guix pull` en el X260 y reconfigurar.
+- **Kernel**: el CI sube a `master` cada versión nueva ya compilada; falta instalarla y
+  reiniciar (`kernel/README.md`). `guix pull` no lo actualiza.
+- **Sistema y rtorrent**: `guix pull` en el X260 y reconfigurar. Mirar antes con
+  `guix build -n` que el kernel se descargue: el X260 tardaría horas en compilarlo.
   Consultar con el usuario antes de cambiar la versión de rtorrent.
 - **Jellyfin**: cambiar versión y hash en `jellyfin-package.scm`. `guix pull` no lo
   actualiza y publica arreglos de seguridad a menudo.

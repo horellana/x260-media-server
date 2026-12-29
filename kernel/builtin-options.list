@@ -1,0 +1,30 @@
+# Opciones que quedan dentro del kernel; todas las demás que pueden ser módulo lo
+# son.  Formato: "NOMBRE motivo", sin CONFIG_.
+
+# Arranque: el sistema puede estar en SATA o en USB y no depende del initrd
+EXT4_FS sistema raíz
+SCSI base de los discos SATA y USB
+BLK_DEV_SD discos SATA y USB; ningún otro módulo lo pide
+ATA disco interno
+SATA_AHCI disco interno
+USB discos externos
+USB_XHCI_HCD discos externos
+USB_XHCI_PCI discos externos
+USB_STORAGE discos externos
+USB_UAS discos externos (los dos adaptadores actuales usan UAS)
+BINFMT_SCRIPT ejecuta los scripts con #!; el kernel no carga este módulo por sí mismo
+FW_LOADER Guix fija la carpeta del firmware al arrancar, solo si ya está el cargador
+
+# Pantalla y teclado propios, por si hay que ir físicamente al equipo
+FB consola EFI antes de que cargue i915
+SERIO_I8042 teclado del portátil
+KEYBOARD_ATKBD teclado del portátil
+SERIAL_8250 consola serie de las pruebas en VM
+
+# Funcionan de otra forma, sin avisar, si son módulos
+TCP_CONG_CUBIC como módulo, el valor por defecto pasaría a ser Reno
+MQ_IOSCHED_DEADLINE planificador de todos los discos; como módulo se quedarían sin ninguno
+HWMON sensores de batería y temperatura
+SENSORS_DRIVETEMP temperatura de los discos en Grafana; nada carga el módulo
+I2C lo usa el firmware ACPI
+IKCONFIG /proc/config.gz, para saber con qué se compiló el kernel en marcha

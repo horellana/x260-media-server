@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="color-scheme" content="light dark"/>
+<title>Linux kernel for the ThinkPad X260 media server</title>
+<style>
+:root { color-scheme: light dark; }
+body { font-family: system-ui, sans-serif; line-height: 1.5; max-width: 48rem; margin: 0 auto; padding: 1rem; }
+code, pre, td { font-family: ui-monospace, monospace; font-size: 0.9em; }
+code { overflow-wrap: anywhere; }
+pre { overflow-x: auto; border: 1px solid GrayText; padding: 0.5rem; }
+/* One block per kernel, so that long paths and hashes wrap on any screen. */
+table, tbody, tr, td { display: block; }
+thead { display: none; }
+tr { border: 1px solid GrayText; padding: 0.5rem; margin-bottom: 0.5rem; }
+td { overflow-wrap: anywhere; }
+td::before { font-family: system-ui, sans-serif; font-weight: bold; }
+.version::before { content: "Version: "; }
+.store-path::before { content: "Store path: "; }
+.nar-hash::before { content: "Content hash: "; }
+.size::before { content: "Download: "; }
+#warning { border: 2px solid; padding: 0.75rem; }
+</style>
+</head>
+<body>
+<h1>Linux kernel for the ThinkPad X260 media server</h1>
+<p>This is the Linux kernel from kernel.org, packaged for GNU Guix. It is cut down to what one machine needs: a ThinkPad X260 used as a headless media server. The package is called <code>linux-x260</code>.</p>
+<p>This site is a Guix substitute server. It lets Guix download the kernel instead of compiling it. GitHub Actions builds and signs the kernels.</p>
+<p>The source is in the <a href="https://github.com/horellana/x260-media-server">repository</a>.</p>
+
+<h2>Kernels on this site</h2>
+<p>The newest comes first.</p>
+<table id="kernels">
+<thead>
+<tr><th>Version</th><th>Store path</th><th>Content hash</th><th>Download</th></tr>
+</thead>
+<tbody>
+@ROWS@
+</tbody>
+</table>
+<p>The newest kernel belongs to this commit of the repository:</p>
+<p><code id="commit">@COMMIT@</code></p>
+
+<h2>How to use it</h2>
+<p id="warning">Warning: read this before you add the key. Guix trusts an authorized key for everything, not only for this kernel. Whoever holds this key can provide any package, and your system may run it as root. Also, this kernel is made for one machine. It may not boot on another machine.</p>
+
+<p>Your system must already use the package, which is in <code>kernel/channel</code> of the repository.</p>
+<p>The server's URL:</p>
+<p><code id="site-url">@SITE_URL@</code></p>
+<p>Its public key. Save it as <code>x260-substitutes.pub</code> next to your system configuration:</p>
+<pre id="public-key">@PUBLIC_KEY@</pre>
+<p>Add the server and the key to your system configuration. If you already list other servers or keys, keep them. Put this server last.</p>
+<pre id="guix-configuration">(define x260-kernel-key
+  (local-file "x260-substitutes.pub"))
+
+;; In the services of your operating-system:
+(guix-service-type config =&gt;
+                   (guix-configuration
+                    (inherit config)
+                    (substitute-urls
+                     (append
+                      %default-substitute-urls
+                      (list "@SITE_URL@")))
+                    (authorized-keys
+                     (append
+                      (list x260-kernel-key)
+                      %default-authorized-guix-keys))))</pre>
+<p>Reconfigure, then restart <code>guix-daemon</code> or reboot. Do this before the kernel update that you want to download.</p>
+<p>After <code>guix pull</code>, this command, run in a checkout of the repository, tells whether the kernel would be downloaded:</p>
+<pre id="dry-run">guix build -n -L "$PWD/kernel/channel" linux-x260</pre>
+<p>Read the <a href="https://github.com/horellana/x260-media-server/blob/master/kernel/README.md">full instructions</a> before you start. They also explain how to stop using this site.</p>
+</body>
+</html>

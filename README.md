@@ -4,6 +4,7 @@ Configuración de Guix System de un ThinkPad X260 usado como servidor headless
 de torrents y multimedia, administrado por SSH.
 
 - `x260.scm`: el sistema operativo (red, SSH, ahorro de energía, batería).
+- `kernel/`: kernel propio, solo con lo que usa este equipo, y su CI (`kernel/README.md`).
 - `x260-storage.scm`: discos, swap, zram y mergerfs.
 - `x260-jellyfin.scm` y `jellyfin-package.scm`: Jellyfin.
 - `x260-torrent.scm`: rtorrent y Flood, cada uno con su usuario y su sandbox.
