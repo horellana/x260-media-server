@@ -68,5 +68,55 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(m.parse_smart("{}"), [])
 
 
+class NetworkTest(unittest.TestCase):
+    HEAD = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid\n"
+    REST = " 00000000:00000000 00:00000000 00000000 "
+
+    def rows(self, *rows):
+        return self.HEAD + "".join(
+            f"   {i}: {local} {remote} {state}{self.REST} {uid} 0 1\n"
+            for i, (local, remote, state, uid) in enumerate(rows))
+
+    def test_connections_by_service_and_client(self):
+        text = self.rows(
+            ("AF64A8C0:1FA0", "0A64A8C0:C000", "01", 983),   # tele -> 8096
+            ("AF64A8C0:1FA0", "0A64A8C0:C001", "01", 983),
+            ("AF64A8C0:0016", "0B64A8C0:C002", "01", 0),
+            ("AF64A8C0:1FA0", "0A64A8C0:C003", "06", 0),     # ya cerrada
+            ("0100007F:1FA0", "0100007F:C004", "01", 983))   # nginx -> Jellyfin
+        self.assertEqual(m.parse_connections(text, 982), {
+            ("jellyfin", "192.168.100.10"): 2, ("ssh", "192.168.100.11"): 1})
+
+    def test_torrent_peers_are_counted_without_their_address(self):
+        text = self.rows(
+            ("AF64A8C0:CBC5", "08080808:C000", "01", 982),
+            ("AF64A8C0:D000", "04040404:1F90", "01", 982))
+        self.assertEqual(m.parse_connections(text, 982), {("rtorrent", ""): 2})
+
+    def test_ipv6_and_mapped_ipv4(self):
+        text = self.rows(
+            ("000080FE000000000000000001000000:01BB",
+             "000080FE000000000000000002000000:C000", "01", 975),
+            ("0000000000000000FFFF0000AF64A8C0:01BB",
+             "0000000000000000FFFF00000A64A8C0:C000", "01", 975))
+        self.assertEqual(m.parse_connections(text, None), {
+            ("web", "fe80::2"): 1, ("web", "192.168.100.10"): 1})
+
+    def test_firewall_counters(self):
+        def counter(name, packets, size):
+            return {"counter": {"family": "inet", "table": "t", "name": name,
+                                "handle": 1, "packets": packets, "bytes": size}}
+        text = json.dumps({"nftables": [
+            {"metainfo": {"version": "1.0.8"}}, counter("ssh_in", 3, 200),
+            counter("ssh_out", 2, 100), counter("blocked_lan", 7, 900)]})
+        out = m.render(m.parse_counters(text))
+        self.assertIn('x260_net_bytes_total{service="ssh",direction="in"} 200', out)
+        self.assertIn('x260_net_bytes_total{service="ssh",direction="out"} 100', out)
+        self.assertIn('x260_blocked_packets_total{origin="lan"} 7', out)
+
+    def test_firewall_down_gives_no_counters(self):
+        self.assertEqual(m.parse_counters(""), [])
+
+
 if __name__ == "__main__":
     unittest.main()

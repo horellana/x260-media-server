@@ -1,16 +1,20 @@
 """Métricas del X260 que node-exporter no da, en formato de texto de Prometheus.
 
     x260-metrics.py SALIDA --smartctl RUTA --herd RUTA
-                    --services a,b --pool RUTA --pool-disks /mnt/x,/mnt/y
+                    --nft RUTA --services a,b --pool RUTA --pool-disks /mnt/x,/mnt/y
 
 - Pausas de disco: mira /proc/diskstats cada segundo.  Las medias las ocultan.
 - Consumo (RAPL), que solo puede leer root.
 - SMART, servicios de Shepherd y discos del pool.
+- Red: tráfico por servicio y bloqueos (contadores de nftables), y conexiones
+  abiertas por servicio y dispositivo.
 """
 import argparse
 import glob
+import ipaddress
 import json
 import os
+import pwd
 import re
 import subprocess
 import threading
@@ -20,6 +24,7 @@ STALL = 2  # segundos sin completar nada, con operaciones pendientes
 SMART_EVERY = 600
 SERVICES_EVERY = 60
 WRITE_EVERY = 15
+PORTS = {22: "ssh", 80: "web", 443: "web", 8096: "jellyfin"}
 
 
 def read(path):
@@ -109,6 +114,53 @@ def parse_services(text):
     return running
 
 
+def parse_address(text):
+    """Dirección de /proc/net/tcp*: hexadecimal, en grupos de 4 bytes al revés."""
+    raw = bytes.fromhex(text)
+    raw = b"".join(raw[i:i + 4][::-1] for i in range(0, len(raw), 4))
+    address = ipaddress.ip_address(raw)
+    return getattr(address, "ipv4_mapped", None) or address
+
+
+def parse_connections(text, torrent_uid):
+    """{(servicio, cliente): conexiones abiertas}.  Los pares de rtorrent son
+    muchos y cambian sin parar: se cuentan juntos, sin su dirección."""
+    found = {}
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) < 8 or f[3] != "01":  # 01: establecida
+            continue
+        client = parse_address(f[2].split(":")[0])
+        if client.is_loopback:
+            continue
+        service = PORTS.get(int(f[1].split(":")[1], 16))
+        if service:
+            key = (service, str(client))
+        elif int(f[7]) == torrent_uid:
+            key = ("rtorrent", "")
+        else:
+            continue
+        found[key] = found.get(key, 0) + 1
+    return found
+
+
+def parse_counters(text):
+    """[(métrica, etiquetas, valor)] a partir de `nft -j list counters`."""
+    out = []
+    for item in json.loads(text or "{}").get("nftables", []):
+        counter = item.get("counter")
+        if not counter:
+            continue
+        name, _, end = counter["name"].rpartition("_")
+        if name == "blocked":
+            out.append(("x260_blocked_packets_total", {"origin": end},
+                        counter["packets"]))
+        elif end in ("in", "out"):
+            out.append(("x260_net_bytes_total", {"service": name, "direction": end},
+                        counter["bytes"]))
+    return out
+
+
 def disk_names():
     """{sda: nombre}.  sda y sdb cambian al reiniciar; las etiquetas, no."""
     names = {}
@@ -163,10 +215,10 @@ def every(seconds, function):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("output")
-    for name in ("smartctl", "herd", "services", "pool", "pool-disks"):
+    for name in ("smartctl", "herd", "nft", "services", "pool", "pool-disks"):
         p.add_argument("--" + name, required=True)
     a = p.parse_args()
-    stalls, energy, slow = Stalls(), Energy(), {"smart": [], "services": []}
+    stalls, energy, slow = Stalls(), Energy(), {"smart": [], "services": [], "network": []}
 
     def smart():
         out = []
@@ -184,7 +236,20 @@ def main():
             slow["services"] = [("x260_service_up", {"service": s}, int(s in running))
                                 for s in a.services.split(",")]
 
+    def network():
+        slow["network"] = []  # si algo falla, sin datos mejor que datos viejos
+        try:
+            uid = pwd.getpwnam("rtorrent").pw_uid
+        except KeyError:
+            uid = None
+        connections = parse_connections(
+            read("/proc/net/tcp") + "\n" + read("/proc/net/tcp6"), uid)
+        slow["network"] = parse_counters(run(a.nft, "-j", "list", "counters")) + [
+            ("x260_connections", {"service": s, "client": c}, n)
+            for (s, c), n in connections.items()]
+
     every(SMART_EVERY, smart)
+    every(WRITE_EVERY, network)
     every(SERVICES_EVERY, services)
     last, written = time.monotonic(), 0
     while True:
@@ -216,7 +281,7 @@ def main():
                          round(stalls.seconds[d], 1))]
             out += [("x260_energy_joules_total", {"domain": k}, v / 1e6)
                     for k, v in energy.total.items()]
-            write(a.output, render(out + slow["smart"] + slow["services"]))
+            write(a.output, render(out + slow["smart"] + slow["services"] + slow["network"]))
         time.sleep(1)
 
 

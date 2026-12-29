@@ -141,6 +141,12 @@ contraseña inicial se genera en el equipo y conviene cambiarla al entrar:
 |---|---|---|
 | Métricas, cada 15 s | VictoriaMetrics, `/var/lib/victoria-metrics` | 1 año |
 | Logs de `/var/log` y Jellyfin | Loki, `/var/lib/loki` | 30 días |
+| Peticiones web (nginx) y bloqueos del firewall en la LAN | Loki | 30 días |
+
+La sección «Red» sirve para investigar problemas de conexión: tráfico por servicio,
+conexiones abiertas por dispositivo, qué bloquea el firewall, y peticiones con su
+código y espera. Si un dispositivo no conecta, mirar primero «Bloqueos desde la LAN».
+Lo que entra por el 8096 no pasa por nginx: se ve su tráfico, no cada petición.
 
 Las alertas (`alerts.yaml` en `x260-monitoring.scm`) solo se ven en Grafana; no se
 envían a ningún sitio. Si el X260 se apaga, nadie avisa. El panel y las alertas

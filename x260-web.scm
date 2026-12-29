@@ -107,9 +107,28 @@
    (service nginx-service-type
             (nginx-configuration
              (server-blocks %web-servers)
+             ;; Vector lo lleva a Loki.  Sin los parámetros de la dirección: Jellyfin
+             ;; pone ahí la clave de sesión.  Guix no añade las comillas simples.
+             (log-formats
+              (list (nginx-log-format-configuration
+                     (name 'x260)
+                     (escape 'json)
+                     (format (string-append
+                              "'{\"time\":$msec,"
+                              ;; Loki descarta las líneas repetidas: esto las distingue.
+                              "\"id\":\"$connection-$connection_requests\","
+                              "\"client\":\"$remote_addr\","
+                              "\"method\":\"$request_method\","
+                              "\"path\":\"$uri\","
+                              "\"status\":\"$status\","
+                              "\"bytes\":\"$bytes_sent\","
+                              ;; Hasta que responde el servicio, y en total.
+                              "\"wait\":\"$upstream_header_time\","
+                              "\"total\":\"$request_time\","
+                              "\"agent\":\"$http_user_agent\"}'")))))
+             (log-format 'x260)
              (extra-content "\
     map $http_upgrade $connection_upgrade { default upgrade; '' ''; }
-    access_log off;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_session_cache shared:web:2m;
     server_tokens off;

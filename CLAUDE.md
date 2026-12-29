@@ -118,6 +118,12 @@ en orden:
   publicar una dirección que no sea de LAN.
 - **nginx quita `/jellyfin` antes de pasar la petición**, en vez de usar la «URL base»
   de Jellyfin: esa opción cambiaría también la dirección del 8096.
+- **La red se mide en nftables, no pasando todo por nginx**: un proxy TCP ocultaría a
+  rtorrent la dirección de los pares, y si nginx fallara se perdería el SSH.
+- **Los bloqueos de la LAN se anotan una vez cada 5 minutos por equipo y puerto; los de
+  Internet solo se cuentan**: son ruido constante y llenarían el disco.
+- **El log de nginx no guarda los parámetros de la dirección**: Jellyfin pone ahí la
+  clave de sesión. Lleva un `id` porque Loki descarta las líneas idénticas.
 - **Sin HSTS**: si fallara el certificado, los navegadores no dejarían entrar.
 - **rtorrent con nice 19**: es un proceso de fondo.
 

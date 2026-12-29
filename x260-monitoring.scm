@@ -3,6 +3,8 @@
 ;;   node-exporter + x260-metrics.py -> VictoriaMetrics (1 año) \
 ;;   Vector (lee /var/log)           -> Loki (30 días)           > Grafana
 ;;
+;; La red se mide en nftables (tráfico y bloqueos) y en nginx (peticiones).
+;;
 ;; Todo escucha en 127.0.0.1; a Grafana se entra por nginx (ver x260-web.scm).
 ;;  Las alertas solo se ven en Grafana: no se envían.
 ;; La contraseña inicial de Grafana se genera en el equipo y solo la lee root.
@@ -15,7 +17,7 @@
              (guix gexp)
              (guix least-authority)
              (srfi srfi-1))
-(use-package-modules admin python)
+(use-package-modules admin linux python)
 
 (load "x260-monitoring-packages.scm") ;grafana victoria-metrics loki vector-agent
 
@@ -101,6 +103,7 @@ sources:
       - /var/log/messages
       - /var/log/secure
       - /var/log/*.log
+      - /var/log/nginx/access.log
       - /var/log/nginx/error.log
       - /var/lib/jellyfin/log/log_*.log
     read_from: beginning
@@ -121,6 +124,18 @@ transforms:
         if err == null {
           t, err = parse_timestamp(string!(m.t), \"%Y-%m-%d %H:%M:%S%.3f %:z\")
           if err == null { .timestamp = t; line = string!(m.rest) }
+        }
+      } else if path == \"/var/log/nginx/access.log\" {
+        name = \"peticiones\"
+        app = \"nginx\"
+        r, err = parse_json(line)
+        if err == null {
+          t, err = from_unix_timestamp(to_int(float!(r.time) * 1000), unit: \"milliseconds\")
+          if err == null { .timestamp = t }
+          s, err = parse_regex(string!(r.path), r'^/(?P<s>jellyfin|flood|grafana)(/|$)')
+          if err == null { r.service = s.s } else { r.service = \"portada\" }
+          del(r.time)
+          line = encode_json(r)
         }
       } else {
         m, err = parse_regex(line, r'^(?P<t>\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d) (?P<rest>.*)$')
@@ -145,6 +160,7 @@ transforms:
         }
       }
       if app == \"linux\" { app = \"kernel\" }
+      if app == \"kernel\" && contains(line, \"fw-bloqueado \") { app = \"firewall\" }
       app = replace(app, r'-sandboxed$', \"\")
       # Nombre del primer ejecutable con que Shepherd lanza cada servicio.
       if app == \"nice\" { app = \"rtorrent\" }
@@ -239,6 +255,9 @@ groups:
     (rule "errores-disco" "Errores de disco en el kernel"
           "sum(count_over_time({app=\"kernel\"} |~ \"I/O error|Remounting filesystem read-only|EXT4-fs error\" [10m]))"
           0 "0s" "Ver los logs de kernel." #:logs? #t)
+    (rule "web" "Errores en las webs"
+          "sum by (service) (count_over_time({file=\"peticiones\"} | json | status=~\"5..\" [10m]))"
+          10 "0s" "{{ $labels.service }} falla; ver las peticiones con error." #:logs? #t)
     (rule "solo-lectura" "Disco en solo lectura"
           "node_filesystem_readonly{fstype=~\"ext4|vfat\", mountpoint!~\"/gnu/store.*\"}" 0 "1m"
           "{{ $labels.mountpoint }} no admite escrituras.")
@@ -415,6 +434,7 @@ default_home_dashboard_path = " (local-file "grafana-x260.json") "
                     #$(local-file "x260-metrics.py")
                     #$(string-append %textfile-directory "/x260.prom")
                     "--smartctl" #$(file-append smartmontools "/sbin/smartctl")
+                    "--nft" #$(file-append nftables "/sbin/nft")
                     "--herd" #$(file-append shepherd-1.0 "/bin/herd")
                     "--services" #$(string-join %watched-services ",")
                     "--pool" #$%pool
