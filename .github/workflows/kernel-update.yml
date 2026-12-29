@@ -316,8 +316,22 @@ jobs:
         env:
           COMMIT: ${{ needs.commit.outputs.commit }}
         run: kernel/scripts/advance-master.sh "$RUNNER_TEMP/bundle/kernel-update.bundle" "$COMMIT" origin
+  # The push above starts no workflow, and without these tests the X260 refuses to
+  # install the commit.
+  start-ci:
+    needs: advance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the tests of the new commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run ci.yml --ref master
   report:
-    needs: [plan, prepare, commit, test, build, confirm, publish, advance]
+    needs: [plan, prepare, commit, test, build, confirm, publish, advance, start-ci]
     if: always() && github.ref == 'refs/heads/master' && vars.KERNEL_UPDATE_PAUSED != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

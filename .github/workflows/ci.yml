@@ -4,10 +4,14 @@ on:
     branches: [master]
   push:
     branches: [master]
+  # kernel-update starts it: a push of the automatic updates starts no workflow, and
+  # the X260 only installs commits that passed these tests.
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # By event too: the run that kernel-update starts must not cancel that of a push.
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   test:

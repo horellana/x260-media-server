@@ -31,7 +31,8 @@ if [[ -n "$lost" ]]; then
 fi
 
 step=$(jq -r '. as $needs
-  | first(("plan", "prepare", "commit", "test", "build", "confirm", "publish", "advance")
+  | first(("plan", "prepare", "commit", "test", "build", "confirm", "publish", "advance",
+           "start-ci")
           | select($needs[.].result | IN("failure", "cancelled"))) // ""' <<<"$NEEDS")
 if [[ -n "$step" ]]; then
   version=$(needs .commit.outputs.version)

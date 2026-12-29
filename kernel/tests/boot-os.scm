@@ -25,10 +25,14 @@
                         (device "/dev/vda1")
                         (type "ext4"))
                       %base-file-systems))
-  ;; El ruleset usa el usuario rtorrent.
-  (groups (cons (user-group (name "rtorrent") (system? #t)) %base-groups))
-  (users (cons (user-account (name "rtorrent") (group "rtorrent") (system? #t))
-               %base-user-accounts))
+  ;; El ruleset usa los usuarios rtorrent y github-runner.
+  (groups (cons* (user-group (name "rtorrent") (system? #t))
+                 (user-group (name "github-runner") (system? #t))
+                 %base-groups))
+  (users (cons* (user-account (name "rtorrent") (group "rtorrent") (system? #t))
+                (user-account (name "github-runner") (group "github-runner")
+                              (system? #t))
+                %base-user-accounts))
   (packages (cons* nftables mergerfs dosfstools %base-packages))
   (services
    (append

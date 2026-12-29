@@ -25,6 +25,7 @@
 (load "x260-accounts.scm")             ;define accounts-services
 (load "x260-monitoring.scm")           ;define monitoring-services
 (load "x260-web.scm")                  ;define web-services
+(load "x260-github-deploy.scm")        ;define github-deploy-services
 
 (define nonguix-key (local-file "nonguix-signing-key.pub"))
 ;; Firma del kernel que compila GitHub Actions (kernel/README.md).
@@ -110,6 +111,7 @@
     accounts-services
     monitoring-services
     web-services
+    github-deploy-services
     (list
      ;; Red: DHCP automático por cable.  NetworkManager exige wpa-supplicant.
      (service network-manager-service-type)

@@ -9,8 +9,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 nft=$(guix build nftables | head -n 1)/sbin/nft
 rules=$(mktemp)
 trap 'rm -f "$rules"' EXIT
-# El usuario rtorrent solo existe en el X260.
-sed 's/skuid "rtorrent"/skuid 0/' x260-nftables.ruleset >"$rules"
+# Los usuarios rtorrent y github-runner solo existen en el X260.
+sed -E 's/skuid "(rtorrent|github-runner)"/skuid 0/' x260-nftables.ruleset >"$rules"
 
 sudo modprobe -a nft_limit nf_log_syslog
 check() { sudo unshare -n "$nft" -c -f "$rules"; }

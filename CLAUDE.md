@@ -172,6 +172,31 @@ Cómo se compila, publica y actualiza: `kernel/README.md`.
   `-march=native`.
 - **rtorrent con nice 19**: es un proceso de fondo.
 
+## Deploys desde GitHub Actions
+
+Uso: `README.md`.
+
+- **El runner atiende a un repositorio privado**: en este, público, cualquiera podría abrir
+  un PR que se ejecutara en el X260.
+- **El runner, sin privilegios, solo puede pedir un commit**: `deploy-from-github.py`, como
+  root, comprueba por su cuenta que está en `master` y pasó el CI. No darle más acceso.
+- **Socket de Shepherd, no sondeos**: el programa solo corre durante un deploy.
+- **El firewall descarta todo el IPv6 del runner, salvo DNS**: GitHub no lo usa, y las direcciones de la
+  casa son públicas y cambian, así que no se distinguen de Internet. En IPv4 no llega a la
+  LAN ni a los servicios locales, salvo DNS.
+- **`kernel.sched_autogroup_enabled=0`**: con el reparto de CPU por sesiones, `chrt` y `nice`
+  solo cuentan dentro de cada una, y las compilaciones competirían con Jellyfin. El deploy
+  baja también la prioridad de `guix-daemon`, que es quien compila, hasta que se reinicie.
+- **No reiniciar el equipo durante un deploy**: `guix system reconfigure` moriría a medias,
+  quizá mientras escribe el arranque.
+- **La vuelta atrás reinstala la carpeta anterior**: `guix system roll-back` no sirve, porque
+  solo tiene efecto al reiniciar.
+- **El runner va sin Node** (337 MB, no se empaqueta): el workflow no puede usar acciones de
+  JavaScript, como `actions/checkout`. Solo ejecuta `request-deploy`.
+- **Si cambia algo de esto, probar en VM**: `reconfigure`, reinicios y vuelta atrás con un
+  servicio roto a propósito; permisos del socket y una sola conexión; que Shepherd no mate el
+  deploy al cambiar su propio servicio; y qué alcanza el runner con el firewall.
+
 ## rtorrent 0.16
 
 Varias opciones de guías antiguas ya no existen (`network.port_range.set` es

@@ -18,6 +18,8 @@ de torrents y multimedia, administrado por SSH.
 - `x260-web.scm`: nginx y HTTPS. `web-certificate.sh` publica la dirección y
   renueva el certificado; `web-index.html` es la portada.
 - `x260-nftables.ruleset`: firewall.
+- `x260-github-deploy.scm`, `deploy-from-github.py` y `x260-github-runner.scm`:
+  deploys desde GitHub Actions.
 - `hector-ssh.pub`: clave autorizada para entrar por SSH.
 - `nonguix-signing-key.pub`: clave pública de los sustitutos de nonguix.
 
@@ -43,6 +45,59 @@ Un kernel nuevo necesita reiniciar.
 Los servicios que ya estaban en marcha siguen con la versión anterior hasta
 reiniciarlos (`sudo herd restart SERVICIO`) o reiniciar el equipo. Para volver
 atrás: `sudo guix system roll-back`, o elegir una generación anterior en GRUB.
+
+## Deploys desde GitHub Actions
+
+Se lanzan a mano, nunca con un push: en el repositorio privado `x260-deploy`,
+pestaña *Actions*, botón *Run workflow*. La entrada `commit` es `master` (por
+defecto) o los 40 caracteres de un commit.
+
+El runner se registra una sola vez. Antes, instalar a mano como arriba y ejecutar
+`sudo herd restart nftables`: sin la regla nueva, el runner podría entrar a la red de
+casa. El código de registro está en *Settings > Actions > Runners* del repositorio
+privado, al añadir un runner, y caduca en una hora:
+
+    ssh -t x260 'sudo github-runner-register && sudo herd start github-runner'
+
+Se rechaza, sin cambiar el sistema:
+
+- otro deploy en marcha;
+- un commit que no esté en `master` o sea anterior al último desplegado;
+- un commit sin los checks `test` y `system` en verde, o con cualquier otro
+  pendiente o fallido (también los workflows programados). Si faltan, lanzar `ci` a mano en
+  *Actions* de este repositorio;
+- un kernel que habría que compilar, o una configuración que no compila;
+- que el SSH no responda ya antes de empezar, o que falle la red al consultar GitHub.
+
+Vuelve solo a la configuración anterior si falla el `reconfigure` o el reinicio de un
+servicio, si algo que estaba en marcha deja de estarlo, o si dejan de responder SSH,
+Jellyfin o Grafana. Todo tiene que aguantar 30 segundos seguidos. Si Jellyfin o Grafana ya
+no respondían, no se exigen: solo avisa.
+La respuesta termina en `RESULT ok` o `RESULT failed: motivo`, y todo queda en
+`/var/log/github-deploy.log`.
+
+Solo reinicia, si cambiaron y estaban en marcha, `grafana`, `loki`, `vector`,
+`victoria-metrics`, `x260-metrics`, `prometheus-node-exporter`, `nginx` y `mcron`.
+El resto (Jellyfin, rtorrent, SSH, red, firewall…) queda listado en la respuesta
+para reiniciarlo a mano, igual que el equipo si hay un kernel nuevo.
+
+**No reiniciar el X260 durante un deploy.** Si se corta la luz, el siguiente deploy parte de
+la última configuración buena; conviene lanzarlo en cuanto se pueda.
+
+**Si la respuesta dice que hay que entrar a mano**, la vuelta atrás también falló.
+Entrar por SSH y mirar el log. La última configuración buena es
+`/etc/guix-system.previous` y, si no existe, `/etc/guix-system`. Cuando
+`/etc/guix-system` vuelva a ser buena y esté aplicada (arreglándola o instalando a
+mano), borrar la marca del deploy a medias:
+`sudo rm /var/lib/github-deploy/in-progress.json`.
+
+Instalar a mano con `scp` no actualiza el commit anotado
+(`/var/lib/github-deploy/deployed-commit`): un deploy posterior podría pisar lo
+instalado con un commit más antiguo que eso.
+
+**Actualizar el runner**: GitHub deja de enviarle trabajos 30 días después de que
+salga una versión nueva, y no se actualiza solo. Cambiar versión y SHA-256 en
+`x260-github-runner.scm`, instalar y `sudo herd restart github-runner`.
 
 ## Discos
 
@@ -186,6 +241,7 @@ ofrece HTTPS.
 
 - Las contraseñas: las de Linux viven en `/etc/shadow` y las de Flood y Jellyfin en
   `/var/lib/flood`, `/var/lib/jellyfin` y `/var/lib/grafana`, y la del router en `/var/lib/router-sync/password`.
+- Las credenciales del runner de GitHub, en `/var/lib/github-runner`.
 - Los datos: descargas en `/srv/pool/torrents` y sesión en `/var/lib/rtorrent`.
 
 En una instalación nueva, `first-accounts` crea la cuenta `hector` en Flood y en

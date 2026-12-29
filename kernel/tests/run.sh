@@ -20,7 +20,7 @@ shellcheck -s bash torrent-finished.sh wait-for-network.sh web-certificate.sh
 echo "== actionlint"
 actionlint
 echo "== python"
-python3 -m unittest test_router_ipv6_sync test_web_certificate test_x260_metrics
+python3 -m unittest test_router_ipv6_sync test_web_certificate test_x260_metrics test_deploy_from_github
 for test in kernel/tests/test-*.sh; do
   echo "== $test"
   bash "$test"
