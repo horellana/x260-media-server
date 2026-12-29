@@ -154,6 +154,8 @@ Cómo se compila, publica y actualiza: `kernel/README.md`.
   rtorrent la dirección de los pares, y si nginx fallara se perdería el SSH.
 - **Los bloqueos de la LAN se anotan una vez cada 5 minutos por equipo y puerto; los de
   Internet solo se cuentan**: son ruido constante y llenarían el disco.
+- **Alerta de entrada por SSH desde otro equipo**: solo da por conocido el portátil, por su
+  IP (`%ssh-known-clients`). Si el router le cambia la dirección, avisará sin motivo.
 - **El log de nginx no guarda los parámetros de la dirección**: Jellyfin pone ahí la
   clave de sesión. Lleva un `id` porque Loki descarta las líneas idénticas.
 - **Sin HSTS**: si fallara el certificado, los navegadores no dejarían entrar.

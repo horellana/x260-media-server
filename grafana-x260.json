@@ -1835,13 +1835,71 @@
    "description": "Respuestas 4xx y 5xx."
   },
   {
+   "id": 40,
+   "title": "Accesos por SSH",
+   "type": "timeseries",
+   "datasource": {
+    "type": "loki",
+    "uid": "logs"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 104,
+    "w": 24,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 80,
+      "stacking": {
+       "mode": "normal"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "logs"
+     },
+     "expr": "sum by (ip) (count_over_time({file=\"secure\", app=\"sshd-session\"} |~ `^Accepted ` | regexp `(?P<ip>[0-9a-f.:]+) port \\d+` [$__auto]))",
+     "legendFormat": "entra {{ip}}"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "loki",
+      "uid": "logs"
+     },
+     "expr": "sum by (ip) (count_over_time({file=\"secure\", app=\"sshd-session\"} |~ `(authenticating|invalid) user .* port ` | regexp `(?P<ip>[0-9a-f.:]+) port \\d+` [$__auto]))",
+     "legendFormat": "falla {{ip}}"
+    }
+   ],
+   "description": "Entradas e intentos fallidos por equipo. Los de Internet los corta el firewall antes de llegar aquí."
+  },
+  {
    "id": 28,
    "type": "row",
    "title": "Logs (30 días)",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 104,
+    "y": 112,
     "w": 24,
     "h": 1
    },
@@ -1857,7 +1915,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 105,
+    "y": 113,
     "w": 24,
     "h": 6
    },
@@ -1896,7 +1954,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 111,
+    "y": 119,
     "w": 24,
     "h": 14
    },

@@ -201,6 +201,15 @@ datasources:
     url: http://127.0.0.1:3100
 "))
 
+;; Accesos por SSH, con el equipo en la etiqueta "ip".  Solo del archivo "secure":
+;; "messages" repite las mismas líneas.
+(define (ssh-logins pattern)
+  (string-append "{file=\"secure\", app=\"sshd-session\"} |~ `" pattern
+                 "` | regexp `(?P<ip>[0-9a-f.:]+) port \\d+`"))
+
+;; Equipos desde los que es normal entrar (expresión regular): el portátil.
+(define %ssh-known-clients "192[.]168[.]100[.]19")
+
 ;; (rule ID TÍTULO CONSULTA UMBRAL ESPERA QUÉ-HACER): avisa si CONSULTA > UMBRAL
 ;; durante ESPERA.
 (define* (rule id title query threshold wait summary #:key logs? (no-data "OK"))
@@ -258,6 +267,18 @@ groups:
     (rule "web" "Errores en las webs"
           "sum by (service) (count_over_time({file=\"peticiones\"} | json | status=~\"5..\" [10m]))"
           10 "0s" "{{ $labels.service }} falla; ver las peticiones con error." #:logs? #t)
+    ;; Umbral bajo: tras unos 4 fallos seguidos, sshd corta las conexiones de ese equipo
+    ;; durante un rato y ya no los apunta como fallos.
+    (rule "ssh-fallos" "Intentos fallidos por SSH"
+          (string-append "sum by (ip) (count_over_time("
+                         (ssh-logins "(authenticating|invalid) user .* port ")
+                         " [10m]))")
+          3 "0s" "Varios accesos por SSH fallidos desde {{ $labels.ip }}." #:logs? #t)
+    (rule "ssh-equipo" "Entrada por SSH desde otro equipo"
+          (string-append "sum by (ip) (count_over_time("
+                         (ssh-logins "^Accepted ")
+                         " | ip!~`" %ssh-known-clients "` [10m]))")
+          0 "0s" "{{ $labels.ip }} ha entrado por SSH y no es el portátil." #:logs? #t)
     (rule "solo-lectura" "Disco en solo lectura"
           "node_filesystem_readonly{fstype=~\"ext4|vfat\", mountpoint!~\"/gnu/store.*\"}" 0 "1m"
           "{{ $labels.mountpoint }} no admite escrituras.")
