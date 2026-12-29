@@ -71,6 +71,10 @@ for i in $(seq -w 1 10); do
   sudo useradd --system -g guixbuild -G "$groups" -d /var/empty -s "$nologin" \
     -c "Guix build user $i" "guixbuilder$i"
 done
+# The boot test runs QEMU as this user, who may not open the runner's /dev/kvm.
+if [[ -e /dev/kvm && ! -w /dev/kvm ]]; then
+  sudo chmod 666 /dev/kvm
+fi
 sudo chgrp guixbuild "$root/gnu/store"
 sudo chmod 1775 "$root/gnu/store"
 

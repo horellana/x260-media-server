@@ -13,6 +13,8 @@ die() {
 }
 
 kernel=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# Con /dev/kvm presente, el script de Guix lo exige y no pasa a emular.
+[[ ! -e /dev/kvm || -w /dev/kvm ]] || die "sin permiso para usar /dev/kvm"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 

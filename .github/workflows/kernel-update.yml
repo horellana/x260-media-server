@@ -174,7 +174,7 @@ jobs:
         run: |
           out=$(guix build --cores=0 -L "$PWD/kernel/channel" linux-x260)
           kernel/scripts/check-build.sh "$out"
-      # Hosted runners have no KVM, so the guest is emulated.
+      # With KVM if the runner has it; otherwise the guest is emulated, which is slow.
       - name: Boot the kernel
         run: kernel/scripts/boot-test.sh
       - name: Export the kernel
