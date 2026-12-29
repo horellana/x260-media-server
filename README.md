@@ -14,6 +14,8 @@ de torrents y multimedia, administrado por SSH.
 - `x260-accounts.scm`: crea las primeras cuentas de Flood y Jellyfin.
 - `x260-monitoring.scm` y `x260-monitoring-packages.scm`: métricas, logs, alertas y
   Grafana. `grafana-x260.json` es el panel y `x260-metrics.py`, las métricas propias.
+- `x260-web.scm`: nginx y HTTPS. `web-certificate.sh` publica la dirección y
+  renueva el certificado; `web-index.html` es la portada.
 - `x260-nftables.ruleset`: firewall.
 - `hector-ssh.pub`: clave autorizada para entrar por SSH.
 - `nonguix-signing-key.pub`: clave pública de los sustitutos de nonguix.
@@ -30,7 +32,7 @@ Comprobar que compila, sin instalar nada:
 Copiar los archivos al X260 y aplicarlos:
 
     ssh x260 mkdir -p guix-new
-    scp *.scm *.ruleset *.pub *.py *.sh *.json x260:guix-new/
+    scp *.scm *.ruleset *.pub *.py *.sh *.json *.html x260:guix-new/
     ssh -t x260 'sudo install -m644 guix-new/* /etc/guix-system/ &&
       sudo ~/.config/guix/current/bin/guix system reconfigure /etc/guix-system/x260.scm'
 
@@ -95,17 +97,41 @@ pero no se ve en Jellyfin. La conversión de vídeo con la gráfica se activa so
 | Puerto | Servicio | Acceso |
 |---|---|---|
 | 22/tcp | SSH, solo con clave | LAN |
-| 3000/tcp | Flood (HTTP) | LAN |
-| 3001/tcp | Grafana (HTTP) | LAN |
-| 8096/tcp | Jellyfin (HTTP) | LAN |
+| 443/tcp | nginx: portada, Jellyfin, Flood y Grafana (HTTPS) | LAN |
+| 80/tcp | nginx: portada, certificado y salto a HTTPS | LAN |
+| 8096/tcp | Jellyfin directo (HTTP), para teles y aplicaciones | LAN |
 | 52165/tcp | rtorrent | Internet; hay que abrirlo en el router (IPv4 e IPv6) |
 
-No exponer el 3000 a Internet: quien entra a Flood puede ejecutar órdenes como
+No exponer nginx a Internet: quien entra a Flood puede ejecutar órdenes como
 el usuario `rtorrent`.
+
+## Direcciones y certificado
+
+| Dirección | Servicio |
+|---|---|
+| `https://horellanaf.duckdns.org` | Portada con los enlaces |
+| `https://horellanaf.duckdns.org/jellyfin/` | Jellyfin |
+| `https://horellanaf.duckdns.org/flood/` | Flood |
+| `https://horellanaf.duckdns.org/grafana/` | Grafana |
+
+El nombre es de [DuckDNS](https://www.duckdns.org) y apunta a la IP de la LAN: se
+resuelve desde cualquier sitio, pero solo se entra desde casa. El certificado es de
+Let's Encrypt, así que no hay que instalar nada en los dispositivos.
+`web-certificate` publica la IP cuando cambia y renueva el certificado; lo que hace
+queda en `/var/log/web-certificate.log`.
+
+Necesita el token de DuckDNS, que no está en este repositorio. Para guardarlo o
+cambiarlo:
+
+    ssh -t x260 'read -rsp "Token de DuckDNS: " t; echo; sudo install -d -m700 /var/lib/acme; printf "%s\n" "$t" | sudo install -m600 /dev/stdin /var/lib/acme/duckdns-token'
+
+Hasta que esté, nginx usa un certificado provisional y el navegador avisa.
+
+Si DuckDNS no responde, Jellyfin sigue en `http://x260.local:8096`.
 
 ## Métricas, logs y alertas
 
-Grafana, en `http://x260.local:3001`, se abre en el panel «X260»: procesador, memoria,
+Grafana, en `https://horellanaf.duckdns.org/grafana/`, se abre en el panel «X260»: procesador, memoria,
 temperaturas, consumo, discos, red y logs con buscador. Usuario `hector`; la
 contraseña inicial se genera en el equipo y conviene cambiarla al entrar:
 

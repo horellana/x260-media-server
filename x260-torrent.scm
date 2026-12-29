@@ -20,7 +20,7 @@
 
 ;; Público: hay que redirigirlo en el router (TCP) hacia el X260.
 (define %torrent-port 52165)
-;; Solo LAN (ver x260-nftables.ruleset).
+;; Solo a través de nginx (ver x260-web.scm).
 (define %flood-port 3000)
 
 ;; Dentro del mergerfs de x260-storage.scm.
@@ -169,8 +169,9 @@ schedule = move_completed, 30, 30, \"d.multicall=main,completed.check=\"
      #~(make-forkexec-constructor
         (list #$wait-for-network #$node-sandboxed
               #$(file-append flood "/lib/flood/dist/index.js")
-              "--host" "0.0.0.0"
+              "--host" "127.0.0.1"
               "--port" #$(number->string %flood-port)
+              "--baseuri" "/flood"
               "--rundir" #$%flood-state
               "--allowedpath" #$%downloads)
         #:user "flood" #:group "flood"

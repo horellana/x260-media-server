@@ -3,8 +3,8 @@
 ;;   node-exporter + x260-metrics.py -> VictoriaMetrics (1 año) \
 ;;   Vector (lee /var/log)           -> Loki (30 días)           > Grafana
 ;;
-;; Solo Grafana escucha en la LAN (puerto 3001, ver x260-nftables.ruleset); el
-;; resto, en 127.0.0.1.  Las alertas solo se ven en Grafana: no se envían.
+;; Todo escucha en 127.0.0.1; a Grafana se entra por nginx (ver x260-web.scm).
+;;  Las alertas solo se ven en Grafana: no se envían.
 ;; La contraseña inicial de Grafana se genera en el equipo y solo la lee root.
 (use-modules (gnu)
              (gnu build linux-container)
@@ -32,7 +32,8 @@
 ;; Servicios de Shepherd que siempre deben estar en marcha.
 (define %watched-services
   '("rtorrent" "flood" "jellyfin" "pool" "pool-disks" "ssh-daemon" "ntpd" "nftables"
-    "NetworkManager" "grafana" "victoria-metrics" "loki" "vector"))
+    "NetworkManager" "grafana" "victoria-metrics" "loki" "vector"
+    "nginx" "web-certificate" "avahi-daemon"))
 
 
 ;;; Configuración de cada programa.
@@ -100,6 +101,7 @@ sources:
       - /var/log/messages
       - /var/log/secure
       - /var/log/*.log
+      - /var/log/nginx/error.log
       - /var/lib/jellyfin/log/log_*.log
     read_from: beginning
     ignore_older_secs: 86400
@@ -298,7 +300,11 @@ logs = " %grafana-state "/log
 plugins = " %grafana-state "/plugins
 provisioning = " grafana-provisioning "
 [server]
+http_addr = 127.0.0.1
 http_port = " (number->string %grafana-port) "
+domain = horellanaf.duckdns.org
+root_url = https://horellanaf.duckdns.org/grafana/
+serve_from_sub_path = true
 [log]
 mode = console
 level = warn
@@ -316,6 +322,7 @@ admin_user = hector
 admin_password = $__file{" %grafana-state "/admin-password}
 secret_key = $__file{" %grafana-state "/secret-key}
 disable_gravatar = true
+cookie_secure = true
 [users]
 allow_sign_up = false
 default_language = es-ES

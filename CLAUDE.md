@@ -27,7 +27,7 @@ el X260 por SSH (`ssh x260`, definido en el repositorio `guix-home`).
   Guix conserva `/etc/shadow` entre reconfiguraciones.
 - Mínimo privilegio: un usuario por servicio, sin login, dentro de
   `least-authority-wrapper` y viendo solo los directorios que necesita.
-- Jellyfin (8096) y Grafana (3001) solo LAN. El puerto 3000 (Flood) nunca se abre a Internet: quien entra a Flood puede
+- Todas las webs van por nginx (80 y 443), solo LAN; Jellyfin también en el 8096. Flood nunca se abre a Internet: quien entra a Flood puede
   ejecutar órdenes como `rtorrent`.
 
 ## Comprobar cambios
@@ -112,6 +112,13 @@ en orden:
   congelaba 13-17 s sin dar error, y las medias de node-exporter lo ocultan.
 - **Vector y `x260-metrics` corren como `root`**: los logs son de varios usuarios y
   los contadores de consumo solo los lee root. Vector solo ve los logs.
+- **Nombre público con IP privada**: nadie emite certificados para `.local`, y una
+  autoridad propia hay que instalarla en cada dispositivo. DuckDNS, porque deSEC no
+  admitía dominios nuevos (diciembre de 2026). `web-certificate.sh` se niega a
+  publicar una dirección que no sea de LAN.
+- **nginx quita `/jellyfin` antes de pasar la petición**, en vez de usar la «URL base»
+  de Jellyfin: esa opción cambiaría también la dirección del 8096.
+- **Sin HSTS**: si fallara el certificado, los navegadores no dejarían entrar.
 - **rtorrent con nice 19**: es un proceso de fondo.
 
 ## rtorrent 0.16

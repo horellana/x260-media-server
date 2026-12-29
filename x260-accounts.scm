@@ -21,7 +21,7 @@
        (use-modules (ice-9 binary-ports) (ice-9 match) (ice-9 popen)
                     (ice-9 regex)
                     (ice-9 textual-ports) (rnrs bytevectors) (srfi srfi-1))
-       (define flood "http://127.0.0.1:3000/api")
+       (define flood "http://127.0.0.1:3000/flood/api")
        (define jellyfin "http://127.0.0.1:8096")
 
        ;; Respuesta, o #f si falla.  El cuerpo va por la entrada estándar: en los

@@ -20,6 +20,7 @@
 (load "x260-router.scm")               ;define router-services
 (load "x260-accounts.scm")             ;define accounts-services
 (load "x260-monitoring.scm")           ;define monitoring-services
+(load "x260-web.scm")                  ;define web-services
 
 (define nonguix-key (local-file "nonguix-signing-key.pub"))
 
@@ -105,6 +106,7 @@
     router-services
     accounts-services
     monitoring-services
+    web-services
     (list
      ;; Red: DHCP automático por cable; Wi-Fi con `sudo nmtui`.
      (service network-manager-service-type)
