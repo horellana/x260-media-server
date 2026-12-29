@@ -135,6 +135,7 @@ Cómo se compila, publica y actualiza: `kernel/README.md`.
   miniaturas. `jellyfin-setup` lo impone en cada arranque, porque las miniaturas llevan un
   ajuste aparte en `system.xml` que viene desactivado. Skylake no puede con HEVC de 10 bits
   (casi todo el 4K), VP9, AV1 ni pasar HDR a SDR: eso va por CPU.
+  Las miniaturas usan solo fotogramas clave: se desvían unos 3 s y el usuario lo aceptó.
 - **DHT y PEX desactivados, puerto fijo**: decisión del usuario; no cambiarlo
   sin preguntar.
 - **`router-sync` hace un solo intento de contraseña**: la cuenta del router es

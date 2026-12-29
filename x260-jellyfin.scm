@@ -68,10 +68,12 @@
               #$@(map (lambda (codec) #~(string #$codec)) %vaapi-codecs))))
 
          ;; Miniaturas de la barra de tiempo: ajuste aparte.  Con la CPU, una película
-         ;; tarda hora y media.
+         ;; tarda hora y media; con la gráfica, 20 minutos; y mirando solo los fotogramas
+         ;; clave, uno, a cambio de que la imagen se desvíe unos 3 s (5 como mucho).
          (define %trickplay
            '((EnableHwAcceleration "true")
-             (EnableHwEncoding "true")))
+             (EnableHwEncoding "true")
+             (EnableKeyFrameOnlyExtraction "true")))
 
          ;; Impone SETTINGS en FILE, dentro del elemento SECTION.  Si FILE no existe, lo
          ;; crea con ROOT; Jellyfin completa el resto con sus valores.
