@@ -51,7 +51,10 @@
       (properties
        (cons '(base-initrd-modules
                . (("x86_64-linux"
-                   . ("usbhid" "hid-generic"
+                   ;; Los discos van dentro del kernel y Guix los omite del initrd,
+                   ;; pero sin nombrarlos `reconfigure' cree que faltan y se niega.
+                   . ("ahci" "usb-storage" "uas"
+                      "usbhid" "hid-generic"
                       "virtio_pci" "virtio_blk" "virtio_net" "virtio_console"
                       "9pnet_virtio" "9p" "cirrus-qemu"))))
              (alist-delete 'base-initrd-modules (package-properties base))))
