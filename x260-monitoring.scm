@@ -1,0 +1,479 @@
+;; Métricas, logs y alertas del X260.  Se carga desde x260.scm.
+;;
+;;   node-exporter + x260-metrics.py -> VictoriaMetrics (1 año) \
+;;   Vector (lee /var/log)           -> Loki (30 días)           > Grafana
+;;
+;; Solo Grafana escucha en la LAN (puerto 3001, ver x260-nftables.ruleset); el
+;; resto, en 127.0.0.1.  Las alertas solo se ven en Grafana: no se envían.
+;; La contraseña inicial de Grafana se genera en el equipo y solo la lee root.
+(use-modules (gnu)
+             (gnu build linux-container)
+             (gnu services monitoring)
+             (gnu services shepherd)
+             (gnu system file-systems)
+             (gnu system shadow)
+             (guix gexp)
+             (guix least-authority)
+             (srfi srfi-1))
+(use-package-modules admin python)
+
+(load "x260-monitoring-packages.scm") ;grafana victoria-metrics loki vector-agent
+
+(define %metrics-retention "1y")
+(define %logs-retention "720h")        ;30 días
+(define %grafana-port 3001)
+
+(define %grafana-state "/var/lib/grafana")
+(define %metrics-state "/var/lib/victoria-metrics")
+(define %logs-state "/var/lib/loki")
+(define %vector-state "/var/lib/vector")
+(define %textfile-directory "/var/lib/prometheus/node-exporter")
+
+;; Servicios de Shepherd que siempre deben estar en marcha.
+(define %watched-services
+  '("rtorrent" "flood" "jellyfin" "pool" "pool-disks" "ssh-daemon" "ntpd" "nftables"
+    "NetworkManager" "grafana" "victoria-metrics" "loki" "vector"))
+
+
+;;; Configuración de cada programa.
+
+(define scrape.yml
+  (plain-file "scrape.yml" "\
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: x260
+    static_configs:
+      - targets: ['127.0.0.1:9100']
+"))
+
+(define loki.yaml
+  (plain-file "loki.yaml" (string-append "\
+auth_enabled: false
+analytics:
+  reporting_enabled: false
+server:
+  http_listen_address: 127.0.0.1
+  http_listen_port: 3100
+  grpc_listen_address: 127.0.0.1
+  grpc_listen_port: 9096
+  log_level: warn
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: " %logs-state "
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+  storage:
+    filesystem:
+      chunks_directory: " %logs-state "/chunks
+      rules_directory: " %logs-state "/rules
+schema_config:
+  configs:
+    - from: 2026-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+compactor:
+  working_directory: " %logs-state "/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+limits_config:
+  retention_period: " %logs-retention "
+  reject_old_samples_max_age: " %logs-retention "
+")))
+
+;; Etiquetas: file y app.  Lo que escriben los servicios sin archivo propio pasa
+;; por Shepherd, con el nombre del ejecutable delante.
+(define vector.yaml
+  (plain-file "vector.yaml" (string-append "\
+data_dir: " %vector-state "
+timezone: America/Santiago
+sources:
+  files:
+    type: file
+    include:
+      - /var/log/messages
+      - /var/log/secure
+      - /var/log/*.log
+      - /var/lib/jellyfin/log/log_*.log
+    read_from: beginning
+    ignore_older_secs: 86400
+transforms:
+  parse:
+    type: remap
+    inputs: [files]
+    source: |
+      path = string!(.file)
+      line = string!(.message)
+      name = replace(string!(basename!(path)), r'\\.log$', \"\")
+      app = name
+      if starts_with(path, \"/var/lib/jellyfin/\") {
+        name = \"jellyfin\"
+        app = \"jellyfin\"
+        m, err = parse_regex(line, r'^\\[(?P<t>\\S+ \\S+ \\S+)\\] ?(?P<rest>.*)$')
+        if err == null {
+          t, err = parse_timestamp(string!(m.t), \"%Y-%m-%d %H:%M:%S%.3f %:z\")
+          if err == null { .timestamp = t; line = string!(m.rest) }
+        }
+      } else {
+        m, err = parse_regex(line, r'^(?P<t>\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d) (?P<rest>.*)$')
+        if err == null {
+          t, err = parse_timestamp(string!(m.t), \"%Y-%m-%d %H:%M:%S\")
+          if err == null { .timestamp = t; line = string!(m.rest) }
+        }
+        if name == \"messages\" || name == \"secure\" {
+          m, err = parse_regex(line, r'^\\S+ (?P<app>[\\w./-]+)(\\[\\d+\\])?: (?P<rest>.*)$')
+          if err == null {
+            app = string!(m.app)
+            line = string!(m.rest)
+            if app == \"shepherd\" {
+              s, err = parse_regex(line, r'^(?P<app>[\\w.-]+)\\[\\d+\\] (?P<rest>.*)$')
+              if err == null {
+                app = replace(string!(s.app), r'^[a-z0-9]{32}-', \"\")
+                line = string!(s.rest)
+                if contains(line, \"\\\"name\\\":\\\"flood\") { app = \"flood\" }
+              }
+            }
+          }
+        }
+      }
+      if app == \"linux\" { app = \"kernel\" }
+      app = replace(app, r'-sandboxed$', \"\")
+      # Nombre del primer ejecutable con que Shepherd lanza cada servicio.
+      if app == \"nice\" { app = \"rtorrent\" }
+      if app == \"wait-for-network\" || app == \"jellyfin-setup\" { app = \"jellyfin\" }
+      . = {\"timestamp\": .timestamp, \"message\": line, \"file\": name, \"app\": app}
+sinks:
+  loki:
+    type: loki
+    inputs: [parse]
+    endpoint: http://127.0.0.1:3100
+    healthcheck:
+      enabled: false
+    labels:
+      file: \"{{ file }}\"
+      app: \"{{ app }}\"
+    remove_label_fields: true
+    encoding:
+      codec: text
+    buffer:
+      type: disk
+      max_size: 268435488
+")))
+
+(define datasources.yaml
+  (plain-file "x260.yaml" "\
+apiVersion: 1
+datasources:
+  - name: Métricas
+    uid: metrics
+    type: prometheus
+    url: http://127.0.0.1:8428
+    isDefault: true
+    jsonData:
+      timeInterval: 15s
+  - name: Logs
+    uid: logs
+    type: loki
+    url: http://127.0.0.1:3100
+"))
+
+;; (rule ID TÍTULO CONSULTA UMBRAL ESPERA QUÉ-HACER): avisa si CONSULTA > UMBRAL
+;; durante ESPERA.
+(define* (rule id title query threshold wait summary #:key logs? (no-data "OK"))
+  (string-append "
+      - uid: x260-" id "
+        title: '" title "'
+        condition: C
+        for: " wait "
+        noDataState: " no-data "
+        execErrState: Error
+        annotations:
+          summary: '" summary "'
+        data:
+          - refId: A
+            datasourceUid: " (if logs? "logs" "metrics") "
+            relativeTimeRange: {from: 600, to: 0}
+            model:
+              refId: A
+              instant: true
+              range: false
+              queryType: " (if logs? "instant" "''") "
+              expr: '" query "'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [" (number->string threshold) "]}"))
+
+(define alerts.yaml
+  (plain-file
+   "x260.yaml"
+   (string-append "\
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: x260
+    folder: X260
+    interval: 1m
+    rules:"
+    (rule "sin-metricas" "Sin métricas"
+          "1 - min(up) or (time() - max(node_textfile_mtime_seconds) > bool 180)" 0 "3m"
+          "node-exporter o x260-metrics no responde." #:no-data "Alerting")
+    (rule "servicio" "Servicio caído"
+          "1 - x260_service_up" 0 "3m"
+          "{{ $labels.service }} no está en marcha.")
+    (rule "pausas" "Un disco se congela"
+          "sum by (disk) (increase(x260_disk_stall_seconds_total[10m]))" 5 "0s"
+          "El disco {{ $labels.disk }} estuvo parado con lecturas o escrituras pendientes.")
+    (rule "errores-disco" "Errores de disco en el kernel"
+          "sum(count_over_time({app=\"kernel\"} |~ \"I/O error|Remounting filesystem read-only|EXT4-fs error\" [10m]))"
+          0 "0s" "Ver los logs de kernel." #:logs? #t)
+    (rule "solo-lectura" "Disco en solo lectura"
+          "node_filesystem_readonly{fstype=~\"ext4|vfat\", mountpoint!~\"/gnu/store.*\"}" 0 "1m"
+          "{{ $labels.mountpoint }} no admite escrituras.")
+    (rule "smart" "SMART da el disco por malo"
+          "1 - x260_smart_passed" 0 "0s"
+          "Cambiar el disco {{ $labels.disk }}.")
+    (rule "sectores" "Sectores dañados nuevos"
+          "sum by (disk) (x260_smart_attribute{id=~\"5|187|197|198\"} - min_over_time(x260_smart_attribute{id=~\"5|187|197|198\"}[1d]))" 0 "0s"
+          "El disco {{ $labels.disk }} tiene más sectores dañados que ayer.")
+    (rule "disco-externo" "Falta un disco del pool"
+          "1 - x260_pool_disk_present" 0 "2m"
+          "{{ $labels.path }} no está en el pool.")
+    (rule "espacio" "Poco espacio"
+          "100 - 100 * node_filesystem_avail_bytes{fstype=~\"ext4|vfat\"} / node_filesystem_size_bytes"
+          90 "10m" "{{ $labels.mountpoint }} está a más del 90 %.")
+    (rule "temp-cpu" "Procesador caliente"
+          "max(node_hwmon_temp_celsius{chip=~\"platform_coretemp.*\"})" 85 "5m"
+          "Más de 85 °C durante 5 minutos.")
+    (rule "temp-disco" "Disco caliente"
+          "max by (disk) (x260_smart_temperature_celsius)" 60 "10m"
+          "El disco {{ $labels.disk }} pasa de 60 °C.")
+    (rule "memoria" "Poca memoria"
+          "100 - 100 * node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes"
+          90 "10m" "Menos del 10 % de RAM disponible.")
+    (rule "luz" "Corte de luz"
+          "1 - max(node_power_supply_online{power_supply=\"AC\"})" 0 "1m"
+          "El X260 funciona con batería.")
+    (rule "reinicio" "El X260 se ha reiniciado"
+          "(time() - node_boot_time_seconds) < bool 600" 0 "0s"
+          "Arrancó hace menos de 10 minutos.")
+    "\n")))
+
+(define dashboards.yaml
+  (mixed-text-file "x260.yaml" "\
+apiVersion: 1
+providers:
+  - name: x260
+    folder: X260
+    type: file
+    options:
+      path: "
+   (file-union "dashboards" `(("x260.json" ,(local-file "grafana-x260.json"))))
+   "\n"))
+
+(define grafana-provisioning
+  (file-union "grafana-provisioning"
+              `(("datasources/x260.yaml" ,datasources.yaml)
+                ("dashboards/x260.yaml" ,dashboards.yaml)
+                ("alerting/x260.yaml" ,alerts.yaml)
+                ;; Vacía: si falta, Grafana da un error al arrancar.
+                ("plugins/x260.yaml"
+                 ,(plain-file "x260.yaml" "apiVersion: 1\napps: []\n")))))
+
+(define grafana.ini
+  (mixed-text-file "grafana.ini" "\
+[paths]
+data = " %grafana-state "
+logs = " %grafana-state "/log
+plugins = " %grafana-state "/plugins
+provisioning = " grafana-provisioning "
+[server]
+http_port = " (number->string %grafana-port) "
+[log]
+mode = console
+level = warn
+[analytics]
+reporting_enabled = false
+check_for_updates = false
+check_for_plugin_updates = false
+feedback_links_enabled = false
+[news]
+news_feed_enabled = false
+[plugins]
+preinstall_disabled = true
+[security]
+admin_user = hector
+admin_password = $__file{" %grafana-state "/admin-password}
+secret_key = $__file{" %grafana-state "/secret-key}
+disable_gravatar = true
+[users]
+allow_sign_up = false
+default_language = es-ES
+[dashboards]
+default_home_dashboard_path = " (local-file "grafana-x260.json") "
+"))
+
+
+;;; Servicios.
+
+(define (sandboxed name program state . read-only)
+  (least-authority-wrapper
+   program
+   #:name (string-append name "-sandboxed")
+   #:mappings (cons (file-system-mapping (source state) (target source)
+                                         (writable? #t))
+                    (map (lambda (file)
+                           (file-system-mapping (source file) (target source)))
+                         read-only))
+   #:namespaces (delq 'net %namespaces)))
+
+(define (daemon name documentation requirement command)
+  (shepherd-service
+   (documentation documentation)
+   (provision (list (string->symbol name)))
+   (requirement `(user-processes networking ,@requirement))
+   (start #~(make-forkexec-constructor
+             (list #$@command)
+             #:user #$name #:group #$name
+             #:directory "/"
+             #:file-creation-mask #o077
+             #:environment-variables '()
+             #:log-file #$(string-append "/var/log/" name ".log")))
+   (stop #~(make-kill-destructor #:grace-period 20))))
+
+(define monitoring-shepherd-services
+  (list
+   (daemon "victoria-metrics" "Base de datos de métricas." '()
+           (list (sandboxed "victoria-metrics"
+                            (file-append victoria-metrics "/bin/victoria-metrics")
+                            %metrics-state scrape.yml)
+                 "-httpListenAddr=127.0.0.1:8428"
+                 (string-append "-storageDataPath=" %metrics-state)
+                 (string-append "-retentionPeriod=" %metrics-retention)
+                 #~(string-append "-promscrape.config=" #$scrape.yml)
+                 "-memory.allowedBytes=256MB"
+                 "-loggerLevel=WARN"))
+   (daemon "loki" "Base de datos de logs." '()
+           (list (sandboxed "loki" (file-append loki "/bin/loki")
+                            %logs-state loki.yaml)
+                 #~(string-append "-config.file=" #$loki.yaml)))
+   (daemon "grafana" "Paneles y alertas." '(victoria-metrics loki)
+           (list (sandboxed "grafana"
+                            (file-append grafana "/share/grafana/bin/grafana")
+                            %grafana-state grafana grafana.ini
+                            grafana-provisioning)
+                 "server"
+                 "--homepath" (file-append grafana "/share/grafana")
+                 "--config" grafana.ini))
+   ;; root: los logs son de varios usuarios.  Solo ve los logs, en lectura.
+   (shepherd-service
+    (documentation "Envía los logs a Loki.")
+    (provision '(vector))
+    (requirement '(user-processes networking loki))
+    (start #~(make-forkexec-constructor
+              (list #$(least-authority-wrapper
+                       (file-append vector-agent "/bin/vector")
+                       #:name "vector-sandboxed"
+                       #:mappings
+                       (cons (file-system-mapping (source %vector-state)
+                                                  (target source) (writable? #t))
+                             (map (lambda (file)
+                                    (file-system-mapping (source file)
+                                                         (target source)))
+                                  (list "/var/log" "/var/lib/jellyfin/log"
+                                        vector.yaml)))
+                       #:namespaces (fold delq %namespaces '(net user)))
+                    "--quiet" "--config" #$vector.yaml)
+              #:directory "/"
+              #:environment-variables '()
+              #:log-file "/var/log/vector.log"))
+    (stop #~(make-kill-destructor #:grace-period 20)))
+   ;; root: contadores de consumo, SMART y Shepherd.  No escucha en la red.
+   (shepherd-service
+    (documentation "Métricas propias: pausas de disco, consumo, SMART y pool.")
+    (provision '(x260-metrics))
+    (requirement '(user-processes prometheus-node-exporter))
+    (start #~(make-forkexec-constructor
+              (list #$(file-append python "/bin/python3") "-I" "-B" "-u"
+                    #$(local-file "x260-metrics.py")
+                    #$(string-append %textfile-directory "/x260.prom")
+                    "--smartctl" #$(file-append smartmontools "/sbin/smartctl")
+                    "--herd" #$(file-append shepherd-1.0 "/bin/herd")
+                    "--services" #$(string-join %watched-services ",")
+                    "--pool" #$%pool
+                    "--pool-disks"
+                    #$(string-join (map (lambda (disk)
+                                          (car (string-split disk #\=)))
+                                        %external-disks)
+                                   ","))
+              #:log-file "/var/log/x260-metrics.log"))
+    (stop #~(make-kill-destructor)))))
+
+(define %monitoring-users '("grafana" "loki" "victoria-metrics"))
+
+(define monitoring-services
+  (list
+   (service prometheus-node-exporter-service-type
+            (prometheus-node-exporter-configuration
+             (web-listen-address "127.0.0.1:9100")
+             (textfile-directory %textfile-directory)))
+   (simple-service 'monitoring-accounts account-service-type
+                   (append-map
+                    (lambda (name)
+                      (list (user-group (name name) (system? #t))
+                            (user-account
+                             (name name)
+                             (group name)
+                             (system? #t)
+                             (comment name)
+                             (home-directory "/var/empty")
+                             (create-home-directory? #f)
+                             (shell (file-append shadow "/sbin/nologin")))))
+                    %monitoring-users))
+   (simple-service
+    'monitoring-directories activation-service-type
+    (with-imported-modules '((guix build utils))
+      #~(begin
+          (use-modules (guix build utils) (ice-9 binary-ports)
+                       (rnrs bytevectors))
+          (define (private-directory directory user)
+            (mkdir-p directory)
+            (chown directory (passwd:uid user) (passwd:gid user))
+            (chmod directory #o700))
+          ;; 24 caracteres hexadecimales.
+          (define (write-secret file user)
+            (unless (file-exists? file)
+              (let ((secret (string-concatenate
+                             (map (lambda (byte)
+                                    (string-pad (number->string byte 16) 2 #\0))
+                                  (bytevector->u8-list
+                                   (call-with-input-file "/dev/urandom"
+                                     (lambda (port) (get-bytevector-n port 12))
+                                     #:binary #t)))))
+                    (port (open file (logior O_CREAT O_EXCL O_WRONLY) #o400)))
+                (display secret port)
+                (chown port (passwd:uid user) (passwd:gid user))
+                (close-port port))))
+          (for-each (lambda (directory name)
+                      (private-directory directory (getpwnam name)))
+                    '#$(list %grafana-state %logs-state %metrics-state
+                             %vector-state)
+                    '#$(append %monitoring-users '("root")))
+          ;; Vector lo necesita aunque Jellyfin no haya arrancado nunca.
+          (private-directory "/var/lib/jellyfin/log" (getpwnam "jellyfin"))
+          (for-each (lambda (name)
+                      (write-secret (string-append #$%grafana-state "/" name)
+                                    (getpwnam "grafana")))
+                    '("admin-password" "secret-key")))))
+   (simple-service 'monitoring shepherd-root-service-type
+                   monitoring-shepherd-services)))

@@ -6,7 +6,7 @@ lista de archivos: ver `README.md`.
 ## Qué es
 
 Configuración de **Guix System** de un ThinkPad X260 que funciona como servidor
-headless de torrents y multimedia (rtorrent, Flood y Jellyfin). Está siempre enchufado, con la tapa
+headless de torrents y multimedia (rtorrent, Flood y Jellyfin), con métricas y logs en Grafana. Está siempre enchufado, con la tapa
 cerrada y conectado por cable. Se edita en el portátil principal y se aplica en
 el X260 por SSH (`ssh x260`, definido en el repositorio `guix-home`).
 
@@ -27,13 +27,13 @@ el X260 por SSH (`ssh x260`, definido en el repositorio `guix-home`).
   Guix conserva `/etc/shadow` entre reconfiguraciones.
 - Mínimo privilegio: un usuario por servicio, sin login, dentro de
   `least-authority-wrapper` y viendo solo los directorios que necesita.
-- Jellyfin (8096) solo LAN. El puerto 3000 (Flood) nunca se abre a Internet: quien entra a Flood puede
+- Jellyfin (8096) y Grafana (3001) solo LAN. El puerto 3000 (Flood) nunca se abre a Internet: quien entra a Flood puede
   ejecutar órdenes como `rtorrent`.
 
 ## Comprobar cambios
 
-Solo `router-ipv6-sync.py` tiene tests:
-`guix shell python -- python3 -m unittest test_router_ipv6_sync`. Para el resto,
+Tests: `guix shell python -- python3 -m unittest test_router_ipv6_sync
+test_x260_metrics`. Para el resto,
 en orden:
 
 1. `guix system build x260.scm`.
@@ -108,6 +108,10 @@ en orden:
 - **`router-sync` hace un solo intento de contraseña**: la cuenta del router es
   compartida con el soporte del proveedor y se bloquea tras 3 fallos. No añadir
   reintentos de inicio de sesión ni cambiar esa contraseña.
+- **`x260-metrics.py` mira los discos cada segundo**: el Kingston A400 interno se
+  congelaba 13-17 s sin dar error, y las medias de node-exporter lo ocultan.
+- **Vector y `x260-metrics` corren como `root`**: los logs son de varios usuarios y
+  los contadores de consumo solo los lee root. Vector solo ve los logs.
 - **rtorrent con nice 19**: es un proceso de fondo.
 
 ## rtorrent 0.16
@@ -129,6 +133,9 @@ IP del equipo.
   actualiza y publica arreglos de seguridad a menudo.
 - **Flood**: cambiar versión y hash en `x260-torrent.scm` (`guix download URL`).
   El paquete de npm viene compilado y sin dependencias; confirmar que siga así.
+
+- **Grafana, VictoriaMetrics, Loki y Vector**: cambiar versión y SHA-256 en
+  `x260-monitoring-packages.scm`. `guix pull` no los actualiza.
 
 ## Consumo de referencia
 

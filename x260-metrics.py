@@ -1,0 +1,224 @@
+"""Métricas del X260 que node-exporter no da, en formato de texto de Prometheus.
+
+    x260-metrics.py SALIDA --smartctl RUTA --herd RUTA
+                    --services a,b --pool RUTA --pool-disks /mnt/x,/mnt/y
+
+- Pausas de disco: mira /proc/diskstats cada segundo.  Las medias las ocultan.
+- Consumo (RAPL), que solo puede leer root.
+- SMART, servicios de Shepherd y discos del pool.
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+
+STALL = 2  # segundos sin completar nada, con operaciones pendientes
+SMART_EVERY = 600
+SERVICES_EVERY = 60
+WRITE_EVERY = 15
+
+
+def read(path):
+    with open(path) as f:
+        return f.read().strip()
+
+
+def parse_diskstats(text):
+    """{disco: (operaciones completadas, pendientes)}, solo discos enteros."""
+    disks = {}
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) < 14 or not re.fullmatch(r"sd[a-z]+|nvme\d+n\d+", f[2]):
+            continue
+        n = [int(x) for x in f[3:]]
+        done = n[0] + n[4] + sum(n[i] for i in (11, 15) if i < len(n))
+        disks[f[2]] = (done, n[8])
+    return disks
+
+
+class Stalls:
+    """Acumula las pausas de cada disco."""
+
+    def __init__(self):
+        self.last, self.current, self.count, self.seconds = {}, {}, {}, {}
+
+    def sample(self, disks, elapsed):
+        for gone in set(self.last) - set(disks):
+            self.last.pop(gone)
+            self.current.pop(gone, None)
+        for name, (done, pending) in disks.items():
+            self.count.setdefault(name, 0)
+            self.seconds.setdefault(name, 0.0)
+            before = self.last.get(name)
+            self.last[name] = (done, pending)
+            if before is None or done != before[0] or not (pending and before[1]):
+                self.current[name] = 0.0
+                continue
+            old = self.current.get(name, 0.0)
+            new = self.current[name] = old + elapsed
+            if new >= STALL:
+                if old < STALL:
+                    self.count[name] += 1
+                    self.seconds[name] += new
+                else:
+                    self.seconds[name] += elapsed
+
+
+class Energy:
+    """Convierte los contadores de RAPL, que vuelven a cero, en acumulados."""
+
+    def __init__(self):
+        self.last, self.total = {}, {}
+
+    def sample(self, domain, value, maximum):
+        before = self.last.get(domain, value)
+        self.last[domain] = value
+        step = value - before if value >= before else maximum - before + value
+        self.total[domain] = self.total.get(domain, 0) + step
+
+
+def parse_smart(text):
+    """[(métrica, etiquetas, valor)] a partir de `smartctl -j`."""
+    data, out = json.loads(text), []
+    if "passed" in data.get("smart_status", {}):
+        out.append(("x260_smart_passed", {}, int(data["smart_status"]["passed"])))
+    if "current" in data.get("temperature", {}):
+        out.append(("x260_smart_temperature_celsius", {},
+                    data["temperature"]["current"]))
+    if "hours" in data.get("power_on_time", {}):
+        out.append(("x260_smart_power_on_hours", {}, data["power_on_time"]["hours"]))
+    for row in data.get("ata_smart_attributes", {}).get("table", []):
+        if row["id"] in (5, 187, 196, 197, 198, 199, 231):
+            out.append(("x260_smart_attribute", {"id": row["id"], "name": row["name"]},
+                        row["raw"]["value"]))
+    return out
+
+
+def parse_services(text):
+    """Servicios en marcha según `herd status`."""
+    running, section = set(), ""
+    for line in text.splitlines():
+        if line and not line[0].isspace():
+            section = line
+        elif section.startswith("Started") and line.strip()[:1] in "+*":
+            running.add(line.strip()[2:].strip())
+    return running
+
+
+def disk_names():
+    """{sda: nombre}.  sda y sdb cambian al reiniciar; las etiquetas, no."""
+    names = {}
+    for link in sorted(glob.glob("/dev/disk/by-label/*")):
+        part = os.path.basename(os.path.realpath(link))
+        disk = os.path.basename(os.path.dirname(
+            os.path.realpath("/sys/class/block/" + part)))
+        label = os.path.basename(link)
+        if label == "x260-system":
+            names[disk] = "interno"
+        elif re.fullmatch(r"[\w-]+", label):
+            names.setdefault(disk, label)
+    return names
+
+
+def render(samples):
+    lines, previous = [], None
+    for name, labels, value in sorted(samples, key=lambda s: s[0]):
+        if name != previous:
+            kind = "counter" if name.endswith("_total") else "gauge"
+            lines.append(f"# TYPE {name} {kind}")
+            previous = name
+        text = ",".join(f'{k}="{v}"' for k, v in labels.items())
+        lines.append(f"{name}{{{text}}} {value}")
+    return "\n".join(lines) + "\n"
+
+
+def write(path, text):
+    with open(path + ".new", "w") as f:
+        f.write(text)
+    os.chmod(path + ".new", 0o644)
+    os.rename(path + ".new", path)
+
+
+def run(*command):
+    # smartctl usa su código de salida para avisos; lo que importa es el texto.
+    return subprocess.run(command, capture_output=True, text=True, timeout=60).stdout
+
+
+def every(seconds, function):
+    """Repite en otro hilo: un disco congelado no debe parar el muestreo."""
+    def loop():
+        while True:
+            try:
+                function()
+            except Exception as error:
+                print(f"{function.__name__}: {error!r}", flush=True)
+            time.sleep(seconds)
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("output")
+    for name in ("smartctl", "herd", "services", "pool", "pool-disks"):
+        p.add_argument("--" + name, required=True)
+    a = p.parse_args()
+    stalls, energy, slow = Stalls(), Energy(), {"smart": [], "services": []}
+
+    def smart():
+        out = []
+        for disk in parse_diskstats(read("/proc/diskstats")):
+            label = {"disk": disk_names().get(disk, disk)}
+            command = (a.smartctl, "-j", "-i", "-H", "-A", "/dev/" + disk)
+            # Algunos adaptadores USB no se reconocen solos y hay que decir "sat".
+            found = parse_smart(run(*command)) or parse_smart(run(*command, "-d", "sat"))
+            out += [(n, {**label, **l}, v) for n, l, v in found]
+        slow["smart"] = out
+
+    def services():
+        running = parse_services(run(a.herd, "status"))
+        if running:
+            slow["services"] = [("x260_service_up", {"service": s}, int(s in running))
+                                for s in a.services.split(",")]
+
+    every(SMART_EVERY, smart)
+    every(SERVICES_EVERY, services)
+    last, written = time.monotonic(), 0
+    while True:
+        now = time.monotonic()
+        disks = parse_diskstats(read("/proc/diskstats"))
+        stalls.sample(disks, now - last)
+        last = now
+        if now - written >= WRITE_EVERY:
+            written = now
+            for d in glob.glob("/sys/class/powercap/intel-rapl:*"):
+                try:
+                    energy.sample(read(d + "/name"), int(read(d + "/energy_uj")),
+                                  int(read(d + "/max_energy_range_uj")))
+                except OSError:
+                    pass
+            try:
+                branches = os.getxattr(a.pool + "/.mergerfs",
+                                       "user.mergerfs.branches").decode()
+            except OSError:
+                branches = ""
+            names = disk_names()
+            out = [("x260_pool_disk_present", {"path": d},
+                    int(any(b.split("=")[0] == d for b in branches.split(":"))))
+                   for d in a.pool_disks.split(",")]
+            for d in disks:
+                label = {"disk": names.get(d, d)}
+                out += [("x260_disk_stalls_total", label, stalls.count[d]),
+                        ("x260_disk_stall_seconds_total", label,
+                         round(stalls.seconds[d], 1))]
+            out += [("x260_energy_joules_total", {"domain": k}, v / 1e6)
+                    for k, v in energy.total.items()]
+            write(a.output, render(out + slow["smart"] + slow["services"]))
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()

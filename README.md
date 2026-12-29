@@ -12,6 +12,8 @@ de torrents y multimedia, administrado por SSH.
   del puerto de rtorrent cuando cambia la dirección del equipo.
 - `x260-network.scm` y `wait-for-network.sh`: hacen que los servicios esperen a la red.
 - `x260-accounts.scm`: crea las primeras cuentas de Flood y Jellyfin.
+- `x260-monitoring.scm` y `x260-monitoring-packages.scm`: métricas, logs, alertas y
+  Grafana. `grafana-x260.json` es el panel y `x260-metrics.py`, las métricas propias.
 - `x260-nftables.ruleset`: firewall.
 - `hector-ssh.pub`: clave autorizada para entrar por SSH.
 - `nonguix-signing-key.pub`: clave pública de los sustitutos de nonguix.
@@ -28,7 +30,7 @@ Comprobar que compila, sin instalar nada:
 Copiar los archivos al X260 y aplicarlos:
 
     ssh x260 mkdir -p guix-new
-    scp *.scm *.ruleset *.pub router-ipv6-sync.py *.sh x260:guix-new/
+    scp *.scm *.ruleset *.pub *.py *.sh *.json x260:guix-new/
     ssh -t x260 'sudo install -m644 guix-new/* /etc/guix-system/ &&
       sudo ~/.config/guix/current/bin/guix system reconfigure /etc/guix-system/x260.scm'
 
@@ -94,11 +96,32 @@ pero no se ve en Jellyfin. La conversión de vídeo con la gráfica se activa so
 |---|---|---|
 | 22/tcp | SSH, solo con clave | LAN |
 | 3000/tcp | Flood (HTTP) | LAN |
+| 3001/tcp | Grafana (HTTP) | LAN |
 | 8096/tcp | Jellyfin (HTTP) | LAN |
 | 52165/tcp | rtorrent | Internet; hay que abrirlo en el router (IPv4 e IPv6) |
 
 No exponer el 3000 a Internet: quien entra a Flood puede ejecutar órdenes como
 el usuario `rtorrent`.
+
+## Métricas, logs y alertas
+
+Grafana, en `http://x260.local:3001`, se abre en el panel «X260»: procesador, memoria,
+temperaturas, consumo, discos, red y logs con buscador. Usuario `hector`; la
+contraseña inicial se genera en el equipo y conviene cambiarla al entrar:
+
+    ssh x260 'sudo cat /var/lib/grafana/admin-password'
+
+| Datos | Dónde | Se guardan |
+|---|---|---|
+| Métricas, cada 15 s | VictoriaMetrics, `/var/lib/victoria-metrics` | 1 año |
+| Logs de `/var/log` y Jellyfin | Loki, `/var/lib/loki` | 30 días |
+
+Las alertas (`alerts.yaml` en `x260-monitoring.scm`) solo se ven en Grafana; no se
+envían a ningún sitio. Si el X260 se apaga, nadie avisa. El panel y las alertas
+se cambian en este repositorio, no desde la web.
+
+El consumo es el que mide el procesador para todo el equipo; no incluye las
+pérdidas del cargador.
 
 ## Regla IPv6 del router
 
@@ -126,7 +149,7 @@ ofrece HTTPS.
 ## Qué no está en este repositorio
 
 - Las contraseñas: las de Linux viven en `/etc/shadow` y las de Flood y Jellyfin en
-  `/var/lib/flood` y `/var/lib/jellyfin`, y la del router en `/var/lib/router-sync/password`.
+  `/var/lib/flood`, `/var/lib/jellyfin` y `/var/lib/grafana`, y la del router en `/var/lib/router-sync/password`.
 - Los datos: descargas en `/srv/pool/torrents` y sesión en `/var/lib/rtorrent`.
 
 En una instalación nueva, `first-accounts` crea la cuenta `hector` en Flood y en

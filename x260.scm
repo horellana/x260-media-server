@@ -19,6 +19,7 @@
 (load "x260-jellyfin.scm")             ;define jellyfin-services
 (load "x260-router.scm")               ;define router-services
 (load "x260-accounts.scm")             ;define accounts-services
+(load "x260-monitoring.scm")           ;define monitoring-services
 
 (define nonguix-key (local-file "nonguix-signing-key.pub"))
 
@@ -103,6 +104,7 @@
     jellyfin-services
     router-services
     accounts-services
+    monitoring-services
     (list
      ;; Red: DHCP automático por cable; Wi-Fi con `sudo nmtui`.
      (service network-manager-service-type)
