@@ -152,9 +152,10 @@
                ;; ASPM lo controla la BIOS, que ya activa L1 en cada enlace.
                (pcie-aspm-on-ac "default")
                (pcie-aspm-on-bat "default")
-               ;; Sin ahorro en el enlace SATA, por prudencia: el SSD (Kingston A400)
-               ;; se congelaba 13-17 s al leer datos antiguos y el 2026-12-28 llegó a
-               ;; 37 s.  Quitar el ahorro no lo arregló: no era la causa.
+               ;; Sin ahorro en el enlace SATA: con med_power_with_dipm el equipo gasta
+               ;; 1,3 W menos, pero el 2026-12-29, al probarlo, el SSD (Kingston A400)
+               ;; dejó de responder y el kernel tuvo que reiniciar el enlace.  Sus
+               ;; pausas de 13-37 s al leer datos antiguos ocurren también sin ahorro.
                (sata-linkpwr-on-ac "max_performance")
                (sata-linkpwr-on-bat "max_performance")
                ;; host0 está vacío y rechaza el ajuste; si no se excluye, TLP
@@ -165,6 +166,26 @@
                (runtime-pm-driver-blacklist '("e1000e"))
                (sound-power-save-on-ac 1)
                (max-lost-work-secs-on-ac 60)))
+
+     ;; consoleblank apaga la pantalla, pero el kernel la vuelve a encender cada
+     ;; vez que un programa suelta la gráfica (Jellyfin, al convertir vídeo): 1 W
+     ;; con la tapa cerrada.  Con la tapa abierta no se toca, por si hace falta
+     ;; la consola.
+     (simple-service 'screen-off-lid-closed mcron-service-type
+                     (list #~(job '(next-minute (range 0 60 5))
+                                  #$(program-file "screen-off-lid-closed"
+                                     #~(begin
+                                         (use-modules (ice-9 rdelim))
+                                         (define (line file)
+                                           (call-with-input-file file read-line))
+                                         (when (and (string-suffix?
+                                                     "closed"
+                                                     (line "/proc/acpi/button/lid/LID/state"))
+                                                    (not (string=?
+                                                          "0"
+                                                          (line "/sys/class/backlight/intel_backlight/actual_brightness"))))
+                                           (call-with-output-file "/sys/class/graphics/fb0/blank"
+                                             (lambda (port) (display "4" port)))))))))
 
      (simple-service 'periodic-fstrim mcron-service-type
                      (list #~(job "0 12 * * 0"

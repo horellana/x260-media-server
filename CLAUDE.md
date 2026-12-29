@@ -206,6 +206,12 @@ batería (`charge_behaviour` = `force-discharge` en BAT1, 40 muestras de
 forma clara, mirar primero `intel-rapl` (`package-0`): unos 0,4 W es normal y
 1,1 W o más indica que algo impide el reposo profundo.
 
+Ese valor es sin discos USB, servicios ni reproducción. El 2026-12-29, con todo en marcha y
+medido con `intel-rapl` (`psys`): 6,9 W con la pantalla encendida y 5,9 W apagada. Jellyfin la
+reenciende cada vez que suelta la gráfica; la apaga `screen-off-lid-closed`. El procesador no
+pasa de C2 si el enlace SATA no ahorra, y no debe ahorrar: con `med_power_with_dipm` bajaba a
+4,6 W, pero el SSD dejó de responder.
+
 ## Convenciones
 
 Commits en español con Conventional Commits (`feat(torrent): …`, `fix(ssh): …`),
