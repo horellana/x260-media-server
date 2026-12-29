@@ -1,6 +1,6 @@
 ;; Servidor headless en un ThinkPad X260 (Intel), administrado por SSH.
-;; Usa Linux y firmware de nonguix.  Los discos van por etiqueta
-;; (ver x260-storage.scm): arranca igual por USB o por SATA.
+;; Kernel propio (kernel/); firmware y microcódigo de nonguix.  Los discos
+;; van por etiqueta (ver x260-storage.scm): arranca igual por USB o por SATA.
 ;;
 ;; Las contraseñas NO están aquí: viven en /etc/shadow del equipo y Guix las
 ;; conserva en cada reconfigure.  Se cambian con `passwd`.
@@ -9,6 +9,10 @@
              (gnu services shepherd)
              (nongnu packages linux)
              (nongnu system linux-initrd))
+
+;; Kernel propio: define linux-x260.
+(add-to-load-path (string-append (dirname (current-filename)) "/kernel/channel"))
+(use-modules (x260 linux))
 
 (use-package-modules linux version-control vim)
 (use-service-modules avahi dbus desktop networking ssh linux mcron pm)
@@ -23,6 +27,8 @@
 (load "x260-web.scm")                  ;define web-services
 
 (define nonguix-key (local-file "nonguix-signing-key.pub"))
+;; Firma del kernel que compila GitHub Actions (kernel/README.md).
+(define kernel-key (local-file "kernel/keys/substitutes.pub"))
 
 (define %x260-channels
   (cons (channel
@@ -66,21 +72,18 @@
            (service-type-extensions openssh-service-type))))))
 
 (operating-system
-  (kernel linux)
+  (kernel linux-x260)
   (initrd microcode-initrd)
-  (firmware (list linux-firmware wireless-regdb))
+  (firmware (list linux-firmware))
   ;; Servidor sin pantalla: la consola se apaga tras 60 s sin uso.  La tapa no
   ;; suspende porque no hay elogind; si algún día se añade (p. ej. con un
   ;; escritorio), hay que ponerle (handle-lid-switch 'ignore) y las variantes
   ;; -docked y -external-power.
-  ;; Se bloquean Wi-Fi, Bluetooth y cámara para ahorrar energía.  Para recuperar
-  ;; el Wi-Fi, quitar "iwlwifi" de la lista y reiniciar.  No bloquear rtsx_pci
+  ;; El kernel no trae Wi-Fi, Bluetooth ni cámara.  No bloquear rtsx_pci
   ;; (lector SD): sin su driver el procesador no entra en reposo profundo y el
   ;; equipo gasta unos 0,8 W más.  El audio también gasta menos con driver.
   (kernel-arguments
-   (cons* "consoleblank=60"
-          "modprobe.blacklist=iwlwifi,btusb,uvcvideo"
-          %default-kernel-arguments))
+   (cons "consoleblank=60" %default-kernel-arguments))
   (host-name "x260")
   (locale "en_US.utf8")
   (timezone "America/Santiago")
@@ -93,7 +96,7 @@
                 (group "users")
                 ;; rtorrent: acceso a las descargas en /srv/pool/torrents.
                 (supplementary-groups
-                 '("wheel" "netdev" "audio" "video" "kvm" "rtorrent")))
+                 '("wheel" "netdev" "audio" "video" "rtorrent")))
                %base-user-accounts))
 
   (packages (append (list git vim) %base-packages))
@@ -108,7 +111,7 @@
     monitoring-services
     web-services
     (list
-     ;; Red: DHCP automático por cable; Wi-Fi con `sudo nmtui`.
+     ;; Red: DHCP automático por cable.  NetworkManager exige wpa-supplicant.
      (service network-manager-service-type)
      (service wpa-supplicant-service-type)
      (service dbus-root-service-type)
@@ -160,7 +163,6 @@
                (runtime-pm-on-ac "auto")
                ;; El cable es la única vía de administración: no suspenderlo.
                (runtime-pm-driver-blacklist '("e1000e"))
-               (wifi-pwr-on-ac? #t)
                (sound-power-save-on-ac 1)
                (max-lost-work-secs-on-ac 60)))
 
@@ -176,9 +178,12 @@
          (inherit config)
          (channels %x260-channels)
          (substitute-urls
-          (cons "https://substitutes.nonguix.org" %default-substitute-urls))
+          ;; El sitio del kernel va al final: solo da lo que no tienen los demás.
+          (append (list "https://substitutes.nonguix.org")
+                  %default-substitute-urls
+                  (list "https://horellana.github.io/x260-media-server")))
          (authorized-keys
-          (cons nonguix-key %default-authorized-guix-keys)))))))
+          (cons* nonguix-key kernel-key %default-authorized-guix-keys)))))))
 
   ;; "removable" escribe EFI/BOOT/BOOTX64.EFI: arranca sin entrada en la NVRAM.
   (bootloader (bootloader-configuration

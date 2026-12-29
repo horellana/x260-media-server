@@ -33,9 +33,12 @@ Comprobar que compila, sin instalar nada:
 Copiar los archivos al X260 y aplicarlos:
 
     ssh x260 mkdir -p guix-new
-    scp *.scm *.ruleset *.pub *.py *.sh *.json *.html x260:guix-new/
-    ssh -t x260 'sudo install -m644 guix-new/* /etc/guix-system/ &&
+    scp -r kernel *.scm *.ruleset *.pub *.py *.sh *.json *.html x260:guix-new/
+    ssh -t x260 'sudo cp -rT guix-new /etc/guix-system &&
       sudo ~/.config/guix/current/bin/guix system reconfigure /etc/guix-system/x260.scm'
+
+Antes, comprobar que el kernel se descargará y no se compilará (`kernel/README.md`).
+Un kernel nuevo necesita reiniciar.
 
 Los servicios que ya estaban en marcha siguen con la versión anterior hasta
 reiniciarlos (`sudo herd restart SERVICIO`) o reiniciar el equipo. Para volver

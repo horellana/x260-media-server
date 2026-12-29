@@ -67,10 +67,6 @@ En orden:
 
 Cómo se compila, publica y actualiza: `kernel/README.md`.
 
-- **Estado (2026-12-29)**: publicado y probado solo en VM. `x260.scm` de `master` aún usa el
-  de nonguix; el cambio está en la rama local `instalar-kernel` y se sube cuando se
-  compruebe en el X260. Hasta entonces `/etc/guix-system` puede no coincidir con `master`.
-  Quitar este punto después.
 - **Solo trae lo que el servidor usa**, por decisión del usuario. No tiene Wi-Fi, Bluetooth,
   cámara, KVM, NAT, túneles, servidor NFS, `loop` ni tarjetas SD. Si algo nuevo falla sin
   motivo claro, comprobar primero si le falta un driver u opción.
