@@ -28,6 +28,9 @@ table inet filter {
         # SSH, webs (nginx) y Jellyfin solo desde direcciones privadas o de enlace local
         tcp dport { 22, 80, 443, 8096 } ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } accept
         tcp dport { 22, 80, 443, 8096 } ip6 saddr { fe80::/10, fc00::/7 } accept
+
+        # Búsqueda automática de Jellyfin en la LAN (teles y móviles)
+        udp dport 7359 ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } accept
     }
 
     chain forward {
