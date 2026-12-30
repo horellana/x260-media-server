@@ -114,14 +114,18 @@ SSD interno (GPT), por etiqueta:
 SSD de 960 GB por USB: una partición ext4 con la etiqueta `x260-data2`, en
 `/mnt/data2`. Es opcional: el sistema arranca sin él.
 
+Disco duro de 500 GB por USB (Samsung HM500JI): igual, con `x260-data3` en
+`/mnt/data3`. Es viejo y su SMART lo da por malo desde antes de usarlo (2026-12-30),
+así que solo debe guardar contenido que se pueda volver a descargar.
+
 Los discos de datos se ven juntos en `/srv/pool`, y lo nuevo se guarda en el que
 tenga más espacio libre. No hay redundancia: si muere uno, se pierde lo que
 tuviera. Si se desconecta el disco USB, sus archivos desaparecen del pool y
 vuelven al conectarlo (`/var/log/pool-disks.log`). Lo que se estuviera
 escribiendo en ese momento puede perderse.
 
-Para añadir otro: formatearlo con `mkfs.ext4 -L x260-data3 PARTICIÓN` y sumar
-`/mnt/data3=x260-data3` a `%external-disks` en `x260-storage.scm`.
+Para añadir otro: formatearlo con `mkfs.ext4 -L x260-data4 PARTICIÓN` y sumar
+`/mnt/data4=x260-data4` a `%external-disks` en `x260-storage.scm`.
 
 ## Carpetas
 

@@ -285,8 +285,9 @@ groups:
     (rule "solo-lectura" "Disco en solo lectura"
           "node_filesystem_readonly{fstype=~\"ext4|vfat\", mountpoint!~\"/gnu/store.*\"}" 0 "1m"
           "{{ $labels.mountpoint }} no admite escrituras.")
+    ;; x260-data3 ya venía dado por malo y solo guarda contenido reemplazable.
     (rule "smart" "SMART da el disco por malo"
-          "1 - x260_smart_passed" 0 "0s"
+          "1 - x260_smart_passed{disk!=\"x260-data3\"}" 0 "0s"
           "Cambiar el disco {{ $labels.disk }}.")
     (rule "sectores" "Sectores dañados nuevos"
           "sum by (disk) (x260_smart_attribute{id=~\"5|187|197|198\"} - min_over_time(x260_smart_attribute{id=~\"5|187|197|198\"}[1d]))" 0 "0s"

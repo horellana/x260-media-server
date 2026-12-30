@@ -198,8 +198,9 @@ class Smart:
         key = (disk, sequence)
         if self.clock() < self.resume.get(key, 0):
             return []
-        # Algunos adaptadores USB no se reconocen solos y hay que decir "sat".
-        for options in ((), ("-d", "sat")):
+        # Primero "sat": hay adaptadores USB que no se reconocen solos, y el JMicron
+        # de x260-data3 se toma por NVMe y se cuelga 60 s.
+        for options in (("-d", "sat"), ()):
             start = self.clock()
             found = parse_smart(self.ask(disk, *options))
             seconds = self.clock() - start

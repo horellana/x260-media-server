@@ -2,7 +2,8 @@
 ;;
 ;; SSD interno:  X260-BOOT (EFI), x260-swap, x260-system (/), x260-state
 ;; (/var/lib, datos de los servicios) y x260-data1.
-;; SSD de 960 GB por USB: x260-data2.  Es opcional: el sistema arranca sin él.
+;; SSD de 960 GB por USB: x260-data2.  Disco duro viejo de 500 GB por USB:
+;; x260-data3.  Son opcionales: el sistema arranca sin ellos.
 ;; Las particiones x260-dataN se ven juntas en /srv/pool mediante mergerfs.  No
 ;; es redundancia: si muere un disco se pierde lo que tuviera.
 (use-modules (gnu)
@@ -18,7 +19,7 @@
 
 ;; Discos externos del pool, MONTAJE=ETIQUETA.  No van en `file-systems': si
 ;; faltara uno, el arranque se quedaría esperándolo.
-(define %external-disks '("/mnt/data2=x260-data2"))
+(define %external-disks '("/mnt/data2=x260-data2" "/mnt/data3=x260-data3"))
 
 (define umount (file-append util-linux "/bin/umount"))
 
