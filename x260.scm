@@ -169,6 +169,14 @@
                (sound-power-save-on-ac 1)
                (max-lost-work-secs-on-ac 60)))
 
+     ;; Webcam y Bluetooth: el kernel no trae sus controladores, pero el hardware
+     ;; seguiría encendido.  Bluetooth se desconecta del USB; la webcam se suspende.
+     (udev-rules-service 'webcam-bluetooth-off
+                         (udev-rule "90-webcam-bluetooth-off.rules" "\
+ACTION==\"add\", SUBSYSTEM==\"rfkill\", ATTR{name}==\"tpacpi_bluetooth_sw\", ATTR{soft}=\"1\"
+ACTION==\"add\", SUBSYSTEM==\"usb\", ATTR{idVendor}==\"04ca\", ATTR{idProduct}==\"7058\", ATTR{power/control}=\"auto\"
+"))
+
      ;; consoleblank apaga la pantalla, pero el kernel la vuelve a encender cada
      ;; vez que un programa suelta la gráfica (Jellyfin, al convertir vídeo): 1 W
      ;; con la tapa cerrada.  Con la tapa abierta no se toca, por si hace falta
