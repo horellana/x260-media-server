@@ -145,7 +145,9 @@
 
                (cpu-scaling-governor-on-ac '("powersave"))
                (cpu-scaling-governor-on-bat '("powersave"))
-               (cpu-energy-perf-policy-on-ac "power")
+               ;; Con "power" la CPU se quedaba en 1,2-1,4 GHz a plena carga y Jellyfin
+               ;; no convertía a tiempo el HEVC de 10 bits, que la gráfica no puede.
+               (cpu-energy-perf-policy-on-ac "balance_performance")
                (cpu-energy-perf-policy-on-bat "power")
                (energy-perf-policy-on-ac "powersave")
                (cpu-boost-on-ac? #f)    ;sin turbo: menos consumo y calor
