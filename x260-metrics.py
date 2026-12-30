@@ -265,6 +265,8 @@ def parse_counters(text):
         if name == "blocked":
             out.append(("x260_blocked_packets_total", {"origin": end},
                         counter["packets"]))
+        elif name == "newpeers":
+            out.append(("x260_torrent_incoming_total", {"ip": end}, counter["packets"]))
         elif end in ("in", "out"):
             out.append(("x260_net_bytes_total", {"service": name, "direction": end},
                         counter["bytes"]))

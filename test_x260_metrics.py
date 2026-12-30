@@ -209,6 +209,12 @@ class NetworkTest(unittest.TestCase):
         self.assertIn('x260_net_bytes_total{service="ssh",direction="out"} 100', out)
         self.assertIn('x260_blocked_packets_total{origin="lan"} 7', out)
 
+    def test_incoming_torrent_connections_are_not_a_service(self):
+        text = json.dumps({"nftables": [{"counter": {
+            "name": "newpeers_ipv4", "packets": 5, "bytes": 300}}]})
+        self.assertEqual(m.parse_counters(text), [
+            ("x260_torrent_incoming_total", {"ip": "ipv4"}, 5)])
+
     def test_firewall_down_gives_no_counters(self):
         self.assertEqual(m.parse_counters(""), [])
 

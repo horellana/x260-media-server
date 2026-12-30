@@ -2006,7 +2006,7 @@
    "gridPos": {
     "x": 0,
     "y": 104,
-    "w": 24,
+    "w": 12,
     "h": 8
    },
    "fieldConfig": {
@@ -2052,6 +2052,58 @@
     }
    ],
    "description": "Entradas e intentos fallidos por equipo. Los de Internet los corta el firewall antes de llegar aquí."
+  },
+  {
+   "id": 43,
+   "title": "Conexiones entrantes de torrents",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "metrics"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 104,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "lineWidth": 1,
+      "fillOpacity": 50,
+      "showPoints": "never",
+      "spanNulls": false,
+      "drawStyle": "bars"
+     },
+     "min": 0,
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "metrics"
+     },
+     "expr": "increase(x260_torrent_incoming_total[$__interval])",
+     "legendFormat": "{{ip}}"
+    }
+   ],
+   "description": "Intentos desde Internet por hora al puerto 52165. Si hay alguno, el puerto es accesible; si no, puede que nadie lo haya intentado.",
+   "interval": "1h"
   },
   {
    "id": 28,
