@@ -4,7 +4,10 @@
 #
 # Uso: boot-test.sh
 #   BOOT_TEST_TIMEOUT  segundos como máximo (por defecto 900: sin KVM es lento)
-# Usa KVM si se puede; si no, emula.  Necesita guix, su daemon y bash.
+#   BOOT_TEST_ACCEL    kvm o tcg (emular); vacía, KVM si el script de Guix lo pide
+# El procesador de la VM es el del equipo (KVM) o el más completo de QEMU (emulando):
+# el de por defecto no tiene las instrucciones de Skylake.  Necesita guix, su daemon
+# y bash.
 set -euo pipefail
 
 die() {
@@ -12,13 +15,33 @@ die() {
   exit 1
 }
 
+accel=${BOOT_TEST_ACCEL-}
+case $accel in
+  '' | kvm | tcg) ;;
+  *) die "BOOT_TEST_ACCEL debe ser kvm o tcg, no '$accel'" ;;
+esac
+
 kernel=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # Con /dev/kvm presente, el script de Guix lo exige y no pasa a emular.
-[[ ! -e /dev/kvm || -w /dev/kvm ]] || die "sin permiso para usar /dev/kvm"
+[[ $accel == tcg || ! -e /dev/kvm || -w /dev/kvm ]] || die "sin permiso para usar /dev/kvm"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 run_vm=$(guix system vm "$kernel/tests/boot-os.scm") || die "no se pudo preparar la VM"
+if grep -qw -- -enable-kvm "$run_vm"; then
+  accel=${accel:-kvm}
+else
+  [[ $accel != kvm ]] || die "se pidió KVM y el script de la VM no lo usa: ¿hay /dev/kvm?"
+  accel=tcg
+fi
+cpu=host
+if [[ $accel == tcg ]]; then
+  cpu=max
+  # El script es de solo lectura y -enable-kvm no se puede anular con otro argumento.
+  sed 's/ -enable-kvm//' "$run_vm" >"$work/run-vm"
+  chmod +x "$work/run-vm"
+  run_vm=$work/run-vm
+fi
 tools=$(guix build e2fsprogs | grep -v -- '-debug$\|-static$' | head -n 1)
 for disk in sata uas; do
   truncate -s 200M "$work/$disk.img"
@@ -30,7 +53,7 @@ truncate -s 64M "$work/vfat.img"
 
 log=$work/serial.log
 start=$SECONDS
-timeout -k 10 "${BOOT_TEST_TIMEOUT:-900}" "$run_vm" -m 1024 -smp 2 -display none -no-reboot \
+timeout -k 10 "${BOOT_TEST_TIMEOUT:-900}" "$run_vm" -cpu "$cpu" -m 1024 -smp 2 -display none -no-reboot \
   -serial "file:$log" \
   -netdev user,id=n -device e1000e,netdev=n \
   -drive "file=$work/vfat.img,format=raw,if=virtio" \

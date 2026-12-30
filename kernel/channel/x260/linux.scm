@@ -12,6 +12,7 @@
   #:use-module (guix packages)
   #:use-module (guix utils)
   #:use-module (gnu packages linux)
+  #:use-module (gnu packages llvm)
   #:use-module (srfi srfi-1)
   #:export (linux-x260))
 
@@ -58,10 +59,24 @@
                       "virtio_pci" "virtio_blk" "virtio_net" "virtio_console"
                       "9pnet_virtio" "9p" "cirrus-qemu"))))
              (alist-delete 'base-initrd-modules (package-properties base))))
+      (native-inputs
+       (modify-inputs (package-native-inputs base)
+         ;; El envoltorio de lld añade -rpath a las herramientas del propio kernel.
+         (append clang-23 (make-lld-wrapper lld-23) llvm-23)))
       (arguments
        (substitute-keyword-arguments (package-arguments base)
          ((#:phases phases)
           #~(modify-phases #$phases
+              (add-before 'configure 'use-clang-toolchain
+                (lambda _
+                  (setenv "LLVM" "1")
+                  ;; El Makefile pasa -mtune=generic y -march solo no lo sustituye.
+                  ;; Nunca "native": compila otro equipo, no el X260.
+                  (setenv "KCFLAGS" "-march=skylake -mtune=skylake")
+                  ;; glibc carga libgcc_s al terminar un hilo y clang, a diferencia
+                  ;; del GCC de Guix, no la enlaza en las herramientas del kernel.
+                  (setenv "HOSTLDLIBS"
+                          "-Wl,--no-as-needed -lgcc_s -Wl,--as-needed")))
               (add-after 'configure 'check-required-options
                 (lambda _
                   (invoke "bash" #$%check-required-options

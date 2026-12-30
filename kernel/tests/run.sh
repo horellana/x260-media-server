@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 tools=(bash coreutils findutils grep sed gawk tar xz curl jq gnupg git python openssl
-  shellcheck actionlint)
+  shellcheck actionlint binutils gzip yq)
 if [[ -z "${X260_TEST_SHELL:-}" ]]; then
   X260_TEST_SHELL=1 exec guix shell "${tools[@]}" -- "$0"
 fi
