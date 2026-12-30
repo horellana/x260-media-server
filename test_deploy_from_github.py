@@ -150,7 +150,7 @@ def version(number):
 FIRST_TREE = {
     "x260.scm": (version(1), 0o644),
     "kernel/channel/x260/kernel.scm": (";; canal\n", 0o644),
-    "torrent-finished.sh": ("#!/bin/sh\n", 0o755),
+    "torrent-sort.sh": ("#!/bin/sh\n", 0o755),
     "removed-later.txt": ("sobra\n", 0o644),
 }
 

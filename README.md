@@ -8,7 +8,7 @@ de torrents y multimedia, administrado por SSH.
 - `x260-storage.scm` y `mergerfs-package.scm`: discos, swap, zram y mergerfs.
 - `x260-jellyfin.scm` y `jellyfin-package.scm`: Jellyfin.
 - `x260-torrent.scm`: rtorrent y Flood, cada uno con su usuario y su sandbox.
-- `torrent-finished.sh`: ordena por categoría los torrents terminados.
+- `torrent-sort.sh`: ordena por etiqueta los torrents terminados.
 - `x260-router.scm` y `router-ipv6-sync.py`: corrigen en el router la regla IPv6
   del puerto de rtorrent cuando cambia la dirección del equipo.
 - `x260-network.scm` y `wait-for-network.sh`: hacen que los servicios esperen a la red.
@@ -140,8 +140,10 @@ Las categorías se crean desde Flood: la primera etiqueta de un torrent es el no
 de su carpeta en `completed`, que se crea sola si no existe. Sin etiqueta va a
 `otros`. Mayúsculas y tildes cuentan: `TV` y `tv` son dos carpetas. La carpeta de destino
 se deja como viene (`downloading`). Menos de un minuto después de terminar, rtorrent
-lo mueve a `completed/CATEGORÍA` y sigue compartiendo desde ahí. Si allí ya hay
-algo con ese nombre, no lo sobrescribe: el torrent se queda en `downloading`.
+lo mueve a `completed/CATEGORÍA` y sigue compartiendo desde ahí. Si después se le
+cambia la etiqueta, lo mueve a la carpeta nueva; si se le quita, se queda donde está. Si en
+el destino ya hay algo con ese nombre, no lo sobrescribe ni lo mueve; para reintentarlo hay
+que cambiar la etiqueta. Un torrent en cualquier otra carpeta no se toca.
 
 Las bibliotecas de Jellyfin y sus carpetas se declaran en `%jellyfin-libraries`
 (`x260-jellyfin.scm`) y se crean solas si no existen; las que ya existen se cambian

@@ -52,9 +52,9 @@
     (description "Flood es una interfaz web para rTorrent y otros clientes.")
     (license license:gpl3)))
 
-(define finished-script
-  (mixed-text-file "torrent-finished" "PATH=" coreutils "/bin\n. "
-                   (local-file "torrent-finished.sh") "\n"))
+(define sort-script
+  (mixed-text-file "torrent-sort" "PATH=" coreutils "/bin\n. "
+                   (local-file "torrent-sort.sh") "\n"))
 
 (define rtorrent.rc
   (mixed-text-file "rtorrent.rc" "
@@ -83,18 +83,24 @@ network.http.capath.set = " nss-certs "/etc/ssl/certs
 pieces.memory.max.set = 1024M
 pieces.hash.on_completion.set = yes
 
-# Al terminar: de downloading/ a completed/CATEGORÍA (etiqueta de Flood).
-# rtorrent exige parar el torrent para moverlo.  Se hace en una pasada posterior
-# para no cortar el aviso de descarga completa al rastreador.
-method.set_key = event.download.finished, move_completed, \"\
-d.custom.set=move_to,(execute.capture," bash-minimal "/bin/bash," finished-script ",target," %downloads ",(d.base_path),(d.custom1));\
-d.save_full_session=\"
-method.insert = completed.move, simple, \"\
-d.stop=;d.close=;\
-d.directory.set=(execute.capture," bash-minimal "/bin/bash," finished-script ",move,(d.base_path),(d.custom,move_to));\
-d.custom.set=move_to,;d.start=;d.save_full_session=\"
-method.insert = completed.check, simple, \"branch=d.custom=move_to,completed.move=\"
-schedule = move_completed, 30, 30, \"d.multicall=main,completed.check=\"
+# Cada torrent terminado va a completed/CATEGORÍA (etiqueta de Flood).  Se mira cada
+# 30 s, pero solo se actúa si la etiqueta no es la de la última vez (`sorted'): al
+# terminar (y verificarse) y al cambiarla.  Moverlo exige pararlo; uno ya parado sigue parado.
+method.insert = sort.tag, simple, \"cat=tag:,(d.custom1)\"
+method.insert = sort.files, simple, \"\
+d.directory.set=(execute.capture," bash-minimal "/bin/bash," sort-script ",move,(d.base_path),(d.custom,move_to))\"
+method.insert = sort.restart, simple, \"d.stop=;d.close=;sort.files=;d.start=\"
+method.insert = sort.closed, simple, \"d.close=;sort.files=\"
+method.insert = sort.move, simple, \"\
+branch=d.state=,sort.restart=,sort.closed=;d.custom.set=move_to,\"
+method.insert = sort.update, simple, \"\
+d.custom.set=sorted,(sort.tag);\
+d.custom.set=move_to,(execute.capture," bash-minimal "/bin/bash," sort-script ",target," %downloads ",(d.base_path),(d.custom1));\
+branch=d.custom=move_to,sort.move=;d.save_full_session=\"
+method.insert = sort.changed, simple, \"not=(equal,sort.tag=,d.custom=sorted)\"
+method.insert = sort.check, simple, \"\
+branch=\\\"and={d.complete=,not=(d.hashing),sort.changed=}\\\",sort.update=\"
+schedule = sort_completed, 30, 30, \"d.multicall=main,sort.check=\"
 "))
 
 (define (map-rw directory)

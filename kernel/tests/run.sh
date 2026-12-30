@@ -16,11 +16,13 @@ shellcheck -x -P kernel -P SCRIPTDIR kernel/scripts/*.sh kernel/scripts/lib/*.sh
 shellcheck -s bash kernel/tests/boot-checks.sh
 # Los de la raíz: pool-disks.sh es sh; a los demás los ejecuta bash y no llevan "#!".
 shellcheck pool-disks.sh tests/*.sh
-shellcheck -s bash torrent-finished.sh wait-for-network.sh web-certificate.sh
+shellcheck -s bash torrent-sort.sh wait-for-network.sh web-certificate.sh
 echo "== actionlint"
 actionlint
 echo "== python"
 python3 -m unittest test_router_ipv6_sync test_web_certificate test_x260_metrics test_deploy_from_github
+echo "== rtorrent"
+tests/torrent-sort.sh
 for test in kernel/tests/test-*.sh; do
   echo "== $test"
   bash "$test"
