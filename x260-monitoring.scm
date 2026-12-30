@@ -335,6 +335,15 @@ providers:
                 ("plugins/x260.yaml"
                  ,(plain-file "x260.yaml" "apiVersion: 1\napps: []\n")))))
 
+;; Fuentes de datos que trae Grafana y aquí no se usan.  Cada una es un proceso aparte
+;; (unos 30 MB) al que Grafana despierta cada segundo.  Para usar una, quitarla de aquí.
+(define %grafana-unused-plugins
+  '("cloudwatch" "elasticsearch" "grafana-azure-monitor-datasource"
+    "grafana-postgresql-datasource" "grafana-pyroscope-datasource" "influxdb"
+    "jaeger" "mssql" "mysql" "opentsdb" "stackdriver" "tempo" "zipkin"))
+
+;; [provisioning] es la sincronización con Git, que no se usa; no afecta a
+;; grafana-provisioning.
 (define grafana.ini
   (mixed-text-file "grafana.ini" "\
 [paths]
@@ -360,6 +369,9 @@ feedback_links_enabled = false
 news_feed_enabled = false
 [plugins]
 preinstall_disabled = true
+disable_plugins = " (string-join %grafana-unused-plugins ",") "
+[provisioning]
+enabled = false
 [security]
 admin_user = hector
 admin_password = $__file{" %grafana-state "/admin-password}
