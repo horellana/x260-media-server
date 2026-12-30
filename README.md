@@ -7,6 +7,7 @@ de torrents y multimedia, administrado por SSH.
 - `kernel/`: kernel propio, solo con lo que usa este equipo, y su CI (`kernel/README.md`).
 - `x260-storage.scm` y `mergerfs-package.scm`: discos, swap, zram y mergerfs.
 - `x260-jellyfin.scm` y `jellyfin-package.scm`: Jellyfin.
+- `jellyfin-copies.sh`: hace que Jellyfin vea las copias sin Dolby Vision.
 - `x260-torrent.scm`: rtorrent y Flood, cada uno con su usuario y su sandbox.
 - `torrent-sort.sh`: ordena por etiqueta los torrents terminados.
 - `x260-router.scm` y `router-ipv6-sync.py`: corrigen en el router la regla IPv6

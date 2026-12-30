@@ -141,6 +141,15 @@ Cómo se compila, publica y actualiza: `kernel/README.md`.
   ajuste aparte en `system.xml` que viene desactivado. Skylake no puede con HEVC de 10 bits
   (casi todo el 4K), VP9, AV1 ni pasar HDR a SDR: eso va por CPU.
   Las miniaturas usan solo fotogramas clave: se desvían unos 3 s y el usuario lo aceptó.
+- **Copias sin Dolby Vision en `media/sin-dolby-vision`** (2026-12-30): al usuario no le gusta
+  cómo se ve y lo desactiva en la app de la tele. Con el perfil 8 desactivado, la app rechaza
+  también los que llevan HDR10 debajo, y el X260 los convierte por CPU y sin HDR. La copia se hace
+  sin recomprimir (`ffmpeg -map 0 -c copy -bsf:v dovi_rpu=strip=1`) y Jellyfin la ve en la ruta del
+  original (`jellyfin-copies`); el torrent no se toca. Solo vale para `dv_profile=8` con
+  `dv_bl_signal_compatibility_id=1`: el perfil 5 no tiene HDR10 debajo y sin Dolby Vision se
+  ven mal los colores. Se probó un `.ignore` para ocultar el original y Jellyfin no lo aplicó.
+  Si `media/series` se queda vacía, Jellyfin no quita de su lista las series borradas: por eso
+  tiene un `leeme.txt`.
 - **DHT y PEX desactivados, puerto fijo**: decisión del usuario; no cambiarlo
   sin preguntar.
 - **`router-sync` hace un solo intento de contraseña**: la cuenta del router es

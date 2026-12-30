@@ -11,7 +11,7 @@
              (guix least-authority)
              (srfi srfi-1)
              ((nongnu packages video) #:select (intel-media-driver/nonfree)))
-(use-package-modules admin fonts nss video)
+(use-package-modules admin base bash fonts linux nss video)
 
 (define jellyfin (load "jellyfin-package.scm"))
 
@@ -207,6 +207,34 @@
              "DOTNET_CLI_TELEMETRY_OPTOUT=1")))
    (stop #~(make-kill-destructor #:grace-period 20))))
 
+;; Copias que Jellyfin ve en lugar del original: misma ruta que en completed/.  Aquí van las
+;; de vídeos con Dolby Vision a las que se les ha quitado (ver CLAUDE.md).
+(define %jellyfin-copies (string-append %pool "/media/sin-dolby-vision"))
+
+(define jellyfin-copies
+  (program-file
+   "jellyfin-copies"
+   #~(begin
+       (setenv "PATH" (string-join
+                       (map (lambda (dir) (string-append dir "/bin"))
+                            (list #$coreutils #$findutils #$procps #$util-linux))
+                       ":"))
+       (execl #$(file-append bash-minimal "/bin/bash") "bash"
+              #$(local-file "jellyfin-copies.sh")
+              "watch" #$%jellyfin-copies
+              #$(string-append %pool "/torrents/completed")))))
+
+;; Como root: monta dentro del contenedor de Jellyfin.  Es un servicio aparte, y no parte
+;; del arranque de Jellyfin, para que un fallo aquí no lo deje sin arrancar.
+(define jellyfin-copies-shepherd-service
+  (shepherd-service
+   (documentation "Muestra en Jellyfin las copias sin Dolby Vision.")
+   (provision '(jellyfin-copies))
+   (requirement '(user-processes pool))
+   (start #~(make-forkexec-constructor (list #$jellyfin-copies)
+                                       #:log-file "/var/log/jellyfin-copies.log"))
+   (stop #~(make-kill-destructor))))
+
 (define jellyfin-services
   (list
    (simple-service 'jellyfin-account account-service-type
@@ -242,4 +270,5 @@
                                          (string-prefix? "torrents/completed/" folder))
                                        (append-map cddr %jellyfin-libraries)))))))
    (simple-service 'jellyfin shepherd-root-service-type
-                   (list jellyfin-shepherd-service))))
+                   (list jellyfin-shepherd-service
+                         jellyfin-copies-shepherd-service))))
