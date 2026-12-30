@@ -11,6 +11,8 @@
              (guix gexp))
 (use-package-modules attr base bash file-systems linux)
 
+(define mergerfs (load "mergerfs-package.scm"))
+
 (define %pool "/srv/pool")
 (define %data1 "/mnt/data1")
 
@@ -65,11 +67,15 @@
    (requirement '(user-processes udev))
    (start #~(lambda _
               ;; Pasa a segundo plano cuando el montaje ya está disponible.
-              ;; cache.files: rtorrent usa mmap, que no funciona sin caché.
+              ;; cache.files: lo exigen passthrough.io y el mmap de rtorrent.
+              ;; passthrough.io=ro: al leer (compartir, ver vídeo), el kernel va al disco
+              ;; sin pasar por mergerfs.  No usar rw: anula moveonenospc, y con un disco
+              ;; lleno las descargas fallan (probado en una VM el 2026-12-29).
               (and
                (zero? (system* #$(file-append mergerfs "/bin/mergerfs")
                               "-o" (string-append
-                                    "allow_other,use_ino,cache.files=auto-full,"
+                                    "allow_other,cache.files=auto-full,"
+                                    "passthrough.io=ro,"
                                     "dropcacheonclose=true,category.create=mfs,"
                                     "moveonenospc=true,minfreespace=10G,"
                                     "fsname=pool")

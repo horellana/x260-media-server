@@ -122,6 +122,11 @@ Cómo se compila, publica y actualiza: `kernel/README.md`.
   nada acaba por error en el SSD interno.
 - **mergerfs con `cache.files=auto-full`**: rtorrent usa `mmap`, que no funciona
   sin caché.
+- **mergerfs con `passthrough.io=ro`, no `rw`**: con `ro` el kernel lee directamente del
+  disco (compartir y ver vídeo casi no gastan CPU en mergerfs) y las descargas siguen
+  pasando por mergerfs. `rw` ahorra más, pero anula `moveonenospc`: al llenarse un disco, un
+  programa que escribe con `mmap` muere. Reservar el espacio en rtorrent
+  (`system.file.allocate`) no lo arregla: la descarga se queda parada (VM, 2026-12-29).
 - **Jellyfin solo ve `torrents/completed` y `media`, en solo lectura**: no puede
   borrar contenido ni indexa descargas a medias.
 - **Los torrents terminados se mueven en una pasada cada 30 s, no en
@@ -215,6 +220,8 @@ IP del equipo.
 - **Sistema y rtorrent**: `guix pull` en el X260 y reconfigurar. Mirar antes con
   `guix build -n` que el kernel se descargue: el X260 tardaría horas en compilarlo.
   Consultar con el usuario antes de cambiar la versión de rtorrent.
+- **mergerfs**: cambiar versión y hash en `mergerfs-package.scm`; `guix pull` no lo
+  actualiza. Probar antes en una VM: descarga con un disco lleno, y quitar y poner el USB.
 - **Jellyfin**: cambiar versión y hash en `jellyfin-package.scm`. `guix pull` no lo
   actualiza y publica arreglos de seguridad a menudo.
 - **Flood**: cambiar versión y hash en `x260-torrent.scm` (`guix download URL`).
