@@ -2,6 +2,14 @@
 # detiene en los primeros minutos (check-required-options.sh).  CONFIG_X=n: ausente.
 # Cambiar un valor solo si cambia la decisión, nunca para callar un fallo.
 
+# Clang y lld con LTO completo.  El ajuste a Skylake va en KCFLAGS: nunca "native",
+# que dependería del equipo que compila
+CONFIG_CC_IS_CLANG=y
+CONFIG_LD_IS_LLD=y
+CONFIG_LTO_CLANG_FULL=y
+CONFIG_LTO_CLANG_THIN=n
+CONFIG_X86_NATIVE_CPU=n
+
 # Arranque por SATA o USB
 CONFIG_EXT4_FS=y
 CONFIG_SATA_AHCI=y

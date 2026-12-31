@@ -3,6 +3,13 @@
 `linux-x260` es el kernel de kernel.org, sin parches, con los drivers de este equipo y
 poco más. Si un aparato nuevo no funciona, lo más probable es que falte su driver.
 
+Se compila con Clang 23 y LTO completo, ajustado a Skylake
+(`KCFLAGS="-march=skylake -mtune=skylake"`). No arranca en procesadores sin BMI2 ni MOVBE.
+No tiene la ABI x32 (`CONFIG_X86_X32_ABI`), que necesita el `objcopy` de GNU; los programas
+de 32 bits (IA32) no cambian. Si rinde mejor o gasta menos que con GCC está por medir.
+La versión mayor de LLVM se cambia a la vez en `channel/x260/linux.scm` y
+`manifest-kernel.scm`.
+
 GitHub Actions lo compila, lo prueba, lo firma y lo publica en
 <https://horellana.github.io/x260-media-server>, para que el X260 lo descargue en vez de
 compilarlo: tiene dos núcleos. Los scripts vienen de
@@ -60,7 +67,25 @@ elige la generación anterior; hay que estar junto al equipo.
        guix shell -m kernel/manifest-kernel.scm -- \
          bash kernel/scripts/configure.sh /tmp/linux-7.3.11 "$base"
 
-3. Compilar y arrancar en una VM: `kernel/scripts/boot-test.sh`.
+3. Compilar, comprobar y arrancar en una VM:
+
+       out=$(guix build -L "$PWD/kernel/channel" linux-x260)
+       guix shell binutils -- kernel/scripts/check-build.sh "$out"
+       kernel/scripts/boot-test.sh
+
+`configure.sh` usa `LLVM=1` en todos los `make` y falla si falta `clang`, `ld.lld`,
+`llvm-ar` o `llvm-nm`. Un `make` de configuración a mano también lo necesita: sin él, el LTO
+desaparece sin avisar.
+
+`check-build.sh` falla, entre otras cosas, si el kernel no lleva instrucciones del ajuste
+(BMI2, `movbe`, `mulx`) fuera de las funciones de zstd, que las eligen al ejecutarse.
+Necesita `objdump`, que en los workflows también viene de Guix.
+
+`boot-test.sh` usa `-cpu host` con KVM y `-cpu max` al emular, porque el procesador que QEMU
+pone por defecto no tiene BMI2 ni MOVBE. Usa KVM si Guix lo activa; si no, emula.
+`BOOT_TEST_ACCEL=kvm` exige KVM y `BOOT_TEST_ACCEL=tcg` fuerza la emulación:
+
+    BOOT_TEST_ACCEL=tcg kernel/scripts/boot-test.sh
 
 ## Actualizar a mano
 

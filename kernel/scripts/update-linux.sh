@@ -141,7 +141,7 @@ fetch_verified() {
 }
 
 kmake() { # TREE TARGET
-  guix shell -m "$repo/manifest-kernel.scm" -- make -C "$1" "$2"
+  guix shell -m "$repo/manifest-kernel.scm" -- make -C "$1" LLVM=1 "$2"
 }
 
 fetch_verified "$latest"

@@ -82,7 +82,8 @@ jobs:
       - name: Build the kernel and check it
         run: |
           out=$(guix build --cores=0 -L "$PWD/kernel/channel" linux-x260)
-          kernel/scripts/check-build.sh "$out"
+          # objdump comes from Guix, not from the runner.
+          guix shell binutils -- kernel/scripts/check-build.sh "$out"
       # Nothing is published unless it boots.
       - name: Boot the kernel
         run: kernel/scripts/boot-test.sh

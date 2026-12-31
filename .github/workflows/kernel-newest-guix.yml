@@ -57,9 +57,11 @@ jobs:
         run: kernel/scripts/newest-guix.sh "$RUNNER_TEMP/guix" "$COMMIT"
       - name: Build the kernel and check it
         run: |
-          export PATH="$RUNNER_TEMP/guix/bin:$PATH"
-          out=$(guix build --cores=0 -L "$PWD/kernel/channel" linux-x260)
-          kernel/scripts/check-build.sh "$out"
+          out=$(PATH="$RUNNER_TEMP/guix/bin:$PATH" guix build --cores=0 -L "$PWD/kernel/channel" linux-x260)
+          # The pinned Guix provides objdump; the check itself sees the newest one.
+          # shellcheck disable=SC2016 # expanded by the inner shell
+          guix shell binutils -- bash -c 'PATH="$RUNNER_TEMP/guix/bin:$PATH" exec "$@"' _ \
+            kernel/scripts/check-build.sh "$out"
       # With KVM if the runner has it; otherwise the guest is emulated, which is slow.
       - name: Boot the kernel
         run: PATH="$RUNNER_TEMP/guix/bin:$PATH" kernel/scripts/boot-test.sh

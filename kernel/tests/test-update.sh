@@ -82,3 +82,106 @@ echo cambiado >>"$work/linux.tar"
 xz -c "$work/linux.tar" >"$mirror/v7.x/linux-7.3.12.tar.xz"
 refused "signature verification failed" $s/update-linux.sh --no-build --to 7.3.12
 [[ -z "$(git status --porcelain)" ]] || fail "un intento fallido cambió el repositorio"
+
+# Un salto de serie con Clang: el único camino en el que update-linux.sh configura el
+# kernel, y en el que un make sin LLVM=1 quitaría el LTO sin avisar.
+: "${GUIX_ENVIRONMENT:?ejecutar dentro de guix shell (kernel/tests/run.sh)}"
+failed=0
+problem() { echo "FALLO: $*" >&2; failed=1; }
+
+jump=$work/jump
+cp -R "$repo" "$jump"
+defconfig=$jump/kernel/channel/x260/aux-files/x260.defconfig
+grep -qx 'CONFIG_LTO_CLANG_FULL=y' "$defconfig" || echo 'CONFIG_LTO_CLANG_FULL=y' >>"$defconfig"
+for v in 7.3.11 7.4.1; do
+  mkdir -p "$work/jump-src/linux-$v"
+  echo 'mainmenu "kernel de mentira"' >"$work/jump-src/linux-$v/Kconfig"
+  tar -cf "$work/linux-$v.tar" -C "$work/jump-src" "linux-$v"
+  xz -c "$work/linux-$v.tar" >"$mirror/v7.x/linux-$v.tar.xz"
+  gpg --batch --quiet --yes --detach-sign -o "$mirror/v7.x/linux-$v.tar.sign" "$work/linux-$v.tar"
+done
+
+# make y LLVM solo existen dentro del `guix shell' de mentira.
+mkdir "$work/llvm-bin" "$work/fake-bin"
+for tool in clang ld.lld llvm-ar llvm-nm; do
+  printf '#!/bin/sh\nexit 0\n' >"$work/llvm-bin/$tool"
+done
+cat >"$work/llvm-bin/make" <<'MAKE'
+#!/usr/bin/env bash
+llvm=${LLVM-} dir=. words=()
+while (($# > 0)); do
+  case $1 in
+    -C) dir=$2; shift ;;
+    LLVM=*) llvm=${1#LLVM=} ;;
+    LSMOD=*) ;;
+    *) words+=("$1") ;;
+  esac
+  shift
+done
+echo "${llvm:-no} ${dir##*/} ${words[*]}" >>"$MAKE_LOG"
+for word in "${words[@]}"; do
+  case $word in
+    olddefconfig) [[ $llvm == 1 ]] || sed -i '/CONFIG_LTO_CLANG_FULL/d' "$dir/.config" ;;
+    savedefconfig) cp "$dir/.config" "$dir/defconfig" ;;
+  esac
+done
+MAKE
+cat >"$work/fake-bin/guix" <<'GUIX'
+#!/usr/bin/env bash
+case $1 in
+  hash) exec "$REAL_GUIX" "$@" ;;
+  shell)
+    shift
+    manifest=
+    while (($# > 0)) && [[ $1 != -- ]]; do
+      case $1 in
+        -m) manifest=$2; shift ;;
+        --manifest=*) manifest=${1#*=} ;;
+      esac
+      shift
+    done
+    shift
+    echo "$manifest" >>"$SHELL_LOG"
+    export PATH=$LLVM_BIN:$PATH
+    exec "$@"
+    ;;
+  *) echo "guix de mentira: $*" >&2; exit 64 ;;
+esac
+GUIX
+chmod +x "$work/llvm-bin"/* "$work/fake-bin/guix"
+export LLVM_BIN=$work/llvm-bin MAKE_LOG=$work/make.log SHELL_LOG=$work/shell.log
+REAL_GUIX=$(command -v guix)
+export REAL_GUIX
+: >"$MAKE_LOG"
+: >"$SHELL_LOG"
+
+caller_path=$work/fake-bin:$GUIX_ENVIRONMENT/bin
+! PATH=$caller_path command -v clang >/dev/null || problem "T12: hay un clang fuera de guix shell"
+# T12: sin clang a la vista de quien llama, actualiza sin quejarse
+if env -u LLVM -u MAKEFLAGS PATH="$caller_path" "$jump/$s/update-linux.sh" \
+  --no-build --to 7.4.1 --save-configs "$work/configs" >"$work/out" 2>&1; then
+  # T9
+  if grep -v '^1 ' "$MAKE_LOG" >"$work/without"; then
+    problem "T9: make sin LLVM=1: $(cut -d' ' -f2- "$work/without" | sort -u | tr '\n' ',')"
+  fi
+  for call in 'linux-7.3.11 olddefconfig' 'linux-7.4.1 listnewconfig' 'linux-7.4.1 savedefconfig'; do
+    grep -q " $call\$" "$MAKE_LOG" || problem "T9: no se llamó a make en $call"
+  done
+  [[ $(sort -u "$SHELL_LOG") == "$jump/kernel/manifest-kernel.scm" ]] ||
+    problem "T9: no todo pasó por guix shell con manifest-kernel.scm: $(sort -u "$SHELL_LOG")"
+  # T10
+  for config in old new; do
+    grep -qx 'CONFIG_LTO_CLANG_FULL=y' "$work/configs/$config.config" ||
+      problem "T10: $config.config perdió CONFIG_LTO_CLANG_FULL=y"
+  done
+  # T11: la receta solo cambia de versión y de hash
+  git -C "$jump" diff -U0 -- "$scm" | grep '^[-+]' | grep -v '^\(---\|+++\)' >"$work/changes"
+  if [[ $(wc -l <"$work/changes") != 4 ]] ||
+    grep -qvE '^[-+]\(define %linux-(version|hash) "[^"]*"\)$' "$work/changes"; then
+    problem "T11: en linux.scm cambió algo más que la versión y el hash"
+  fi
+else
+  cat "$work/out" >&2
+  problem "T12: el salto de serie falló sin clang en el PATH"
+fi
+exit "$failed"

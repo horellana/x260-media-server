@@ -183,8 +183,11 @@ Cómo se compila, publica y actualiza: `kernel/README.md`.
   la temperatura de los discos, sin ningún error.
 - **El bot del kernel no firma sus commits**: el X260 no usa este repositorio como canal
   de Guix, así que nadie comprobaría la firma. Lo que protege es la firma del kernel.
-- **Sin optimizar para Skylake**: el kernel se compila en otro equipo (AMD); no usar
-  `-march=native`.
+- **Clang con LTO completo y ajustado a Skylake**: `KCFLAGS` lleva `-march=skylake
+  -mtune=skylake`. Hacen falta los dos: el Makefile del kernel pasa `-mtune=generic` y
+  `-march` solo no lo sustituye. No usar `native`: el kernel lo compila otro equipo (GitHub o
+  el portátil, AMD). Todo `make` de configuración lleva `LLVM=1`; sin él, el LTO desaparece
+  sin avisar. Si rinde mejor o gasta menos está por medir.
 - **rtorrent con nice 19**: es un proceso de fondo.
 
 ## Deploys desde GitHub Actions

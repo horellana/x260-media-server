@@ -7,8 +7,8 @@
 #   BASE     configuración de partida (la de Guix, o el propio x260.defconfig)
 #   SALIDA   dónde escribir el resultado (por defecto, el x260.defconfig del paquete)
 #
-# Necesita make, gcc, flex, bison, bc, perl, elfutils y openssl.  El defconfig solo se
-# reemplaza si todo salió bien.
+# Necesita make, clang, lld, llvm, gcc, flex, bison, bc, perl, elfutils y openssl
+# (manifest-kernel.scm).  El defconfig solo se reemplaza si todo salió bien.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -25,13 +25,17 @@ out=${3:-$here/channel/x260/aux-files/x260.defconfig}
 config=$source_dir/.config
 [[ -f $source_dir/Kconfig ]] || die "no hay código del kernel en $source_dir"
 [[ -f $base ]] || die "no existe la configuración base: $base"
+# Sin ellas Kconfig cree que compila otro compilador y quita el LTO sin avisar.
+for tool in clang ld.lld llvm-ar llvm-nm; do
+  command -v "$tool" >/dev/null || die "falta $tool: usar guix shell -m kernel/manifest-kernel.scm"
+done
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # Sin entrada estándar, las opciones nuevas toman su valor por defecto.
 kmake() {
-  make -C "$source_dir" "$@" >&2 </dev/null || die "falló make $*"
+  make -C "$source_dir" LLVM=1 "$@" >&2 </dev/null || die "falló make $*"
 }
 
 # merge FRAGMENTO: lo que fija el fragmento sustituye a lo que hubiera.
