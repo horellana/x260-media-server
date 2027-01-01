@@ -265,6 +265,11 @@ def kernel_would_be_built(output):
     return bool(re.search(r"-linux-x260-\d[^/\s]*\.drv\b", output))
 
 
+def packages_to_build(output):
+    """Lo que «guix build -n» compilaría.  Lo que descarga o ya está no es .drv."""
+    return sorted(set(re.findall(r"/gnu/store/[0-9a-z]{32}-([^/\s]+)\.drv\b", output)))
+
+
 # --- servicios y comprobaciones --------------------------------------------
 
 def parse_running_services(text):
@@ -437,6 +442,15 @@ class Deploy:
         if kernel_would_be_built(self.guix(
                 "build", "-n", "-L", f"{self.new}/kernel/channel", "linux-x260")):
             raise DeployError("guix compilaría el kernel linux-x260 en el X260")
+        # Un commit anterior a la lista no la tiene.
+        published = self.new / "published-packages.scm"
+        if published.exists():
+            self.reply.say("comprobando que los paquetes propios ya estén publicados")
+            # Sin injertos: aplicarlos sí se hace aquí, y en segundos.
+            missing = packages_to_build(
+                self.guix("build", "-n", "--no-grafts", "-f", published))
+            if missing:
+                raise DeployError("guix compilaría en el X260: " + ", ".join(missing))
         # Antes de tocar nada: un error en la configuración no pide vuelta atrás.
         self.reply.say("compilando el sistema")
         self.guix("system", "build", f"{self.new}/x260.scm")

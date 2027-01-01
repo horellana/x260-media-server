@@ -155,6 +155,11 @@ jobs:
           unset SIGNING_KEY
           kernel/scripts/make-substitute-site.sh "$RUNNER_TEMP/kernel" "$key" "$RUNNER_TEMP/site" \
             https://horellana.github.io/x260-media-server
+      # Cada despliegue reemplaza el sitio entero (ver packages/README.md).
+      - name: Keep the published packages
+        run: >-
+          packages/carry-site.sh packages https://horellana.github.io/x260-media-server
+          "$RUNNER_TEMP/site"
       - name: Upload the site
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
@@ -165,3 +170,7 @@ jobs:
         run: kernel/scripts/wait-for-artifact.sh github-pages
       - name: Deploy the site
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Wait until the site shows it
+        run: >-
+          packages/wait-published.sh https://horellana.github.io/x260-media-server
+          "$RUNNER_TEMP/site"

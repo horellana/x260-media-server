@@ -19,6 +19,9 @@ de torrents y multimedia, administrado por SSH.
 - `x260-web.scm`: nginx y HTTPS. `web-certificate.sh` publica la dirección y
   renueva el certificado; `web-index.html` es la portada.
 - `x260-nftables.ruleset`: firewall.
+- `published-packages.scm` y `packages/`: paquetes propios que GitHub compila y publica
+  (`packages/README.md`).
+- `ffmpeg-pausable-package.scm` y `ffmpeg-pause.patch`: ffmpeg que se puede pausar.
 - `x260-github-deploy.scm`, `deploy-from-github.py` y `x260-github-runner.scm`:
   deploys desde GitHub Actions.
 - `hector-ssh.pub`: clave autorizada para entrar por SSH.
@@ -67,7 +70,7 @@ Se rechaza, sin cambiar el sistema:
 - un commit sin los checks `test` y `system` en verde, o con cualquier otro
   pendiente o fallido (también los workflows programados). Si faltan, lanzar `ci` a mano en
   *Actions* de este repositorio;
-- un kernel que habría que compilar, o una configuración que no compila;
+- un kernel o un paquete propio que habría que compilar, o una configuración que no compila;
 - que el SSH no responda ya antes de empezar, o que falle la red al consultar GitHub.
 
 Vuelve solo a la configuración anterior si falla el `reconfigure` o el reinicio de un

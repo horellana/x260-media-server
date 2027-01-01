@@ -442,6 +442,10 @@ class World:
         if command == (GUIX, "build", "-n", "-L", new + "/kernel/channel", "linux-x260"):
             content = (self.new / "x260.scm").read_text()
             return self.hook("dry-run", content) or self.dry_run_output
+        if command == (GUIX, "build", "-n", "--no-grafts", "-f",
+                       new + "/published-packages.scm"):
+            content = (self.new / "x260.scm").read_text()
+            return self.hook("packages", content) or self.dry_run_output
         if command == (GUIX, "system", "build", new + "/x260.scm"):
             content = (self.new / "x260.scm").read_text()
             return self.hook("build", content) or "/gnu/store/x-system\n"
@@ -809,6 +813,20 @@ class KernelOutputTest(Case):
                 self.assertFalse(m.kernel_would_be_built(output))
 
 
+class PackagesOutputTest(Case):
+    def test_lists_what_would_be_compiled_and_not_what_is_downloaded(self):
+        output = ("The following derivations would be built:\n"
+                  "  /gnu/store/4vkkpi8srraminj6986nkj6zml9rml0v-ffmpeg-pausable-8.1.2.drv\n"
+                  "  /gnu/store/8qfgr756j9hzn3r9fhdz03q4an3fvf97-ffmpeg-8.1.2.tar.zst.drv\n"
+                  "The following file would be downloaded:\n"
+                  "  /gnu/store/a2dvcakc2c2acyan8adsv4ww9lgv05v0-mergerfs-2.42.0\n")
+        self.assertEqual(m.packages_to_build(output),
+                         ["ffmpeg-8.1.2.tar.zst", "ffmpeg-pausable-8.1.2"])
+        for output in (DOWNLOAD, "", "/gnu/store/a2dvcakc2c2acyan8adsv4ww9lgv05v0-x-1\n"):
+            with self.subTest(output=output):
+                self.assertEqual(m.packages_to_build(output), [])
+
+
 class BeforeSwapTest(DeployCase):
     def test_a_kernel_that_would_be_compiled_refuses_the_deploy(self):  # T16
         self.world.hook = lambda kind, content: (
@@ -823,6 +841,18 @@ class BeforeSwapTest(DeployCase):
 
         self.world.hook = hook
         self.assert_refused()
+
+    def test_a_package_that_would_be_compiled_refuses_the_deploy(self):
+        # Como el último commit, pero con la lista.
+        with_list = commit(self.world.origin,
+                           {"published-packages.scm": ("(list)", 0o644)})
+        building = ("The following derivation would be built:\n  /gnu/store/"
+                    "4vkkpi8srraminj6986nkj6zml9rml0v-ffmpeg-pausable-8.1.2.drv\n")
+        self.world.hook = lambda kind, content: building if kind == "packages" else None
+        self.assert_refused(with_list)
+        self.assertEqual(self.world.reconfigured, [])
+        self.world.hook = lambda kind, content: None  # ya publicado: se descarga
+        self.assert_ok(self.world.deploy(with_list))
 
     def test_a_failed_build_refuses_before_touching_the_system(self):  # T41
         def hook(kind, content):

@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
-tools=(bash coreutils findutils grep sed gawk tar xz curl jq gnupg git python openssl
+tools=(bash coreutils diffutils findutils grep sed gawk tar xz curl jq gnupg git python openssl
   shellcheck actionlint binutils gzip yq)
 if [[ -z "${X260_TEST_SHELL:-}" ]]; then
   X260_TEST_SHELL=1 exec guix shell "${tools[@]}" -- "$0"
@@ -17,6 +17,7 @@ shellcheck -s bash kernel/tests/boot-checks.sh
 # Los de la raíz: pool-disks.sh es sh; a los demás los ejecuta bash y no llevan "#!".
 shellcheck pool-disks.sh tests/*.sh
 shellcheck -s bash torrent-sort.sh wait-for-network.sh web-certificate.sh jellyfin-copies.sh
+shellcheck -x -P SCRIPTDIR packages/*.sh packages/tests/*.sh
 echo "== actionlint"
 actionlint
 echo "== python"
@@ -25,7 +26,7 @@ echo "== jellyfin"
 tests/jellyfin-copies.sh
 echo "== rtorrent"
 tests/torrent-sort.sh
-for test in kernel/tests/test-*.sh; do
+for test in packages/tests/test-*.sh kernel/tests/test-*.sh; do
   echo "== $test"
   bash "$test"
 done
