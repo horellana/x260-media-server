@@ -194,6 +194,9 @@ Cómo se compila, publica y actualiza: `kernel/README.md`.
 
 Uso: `README.md`.
 
+- **Todos los deploys van por aquí** (decisión del usuario, 2027-01-01), no con `reconfigure` a mano.
+- **Lo que haya que compilar lo compila GitHub** (decisión del usuario): `packages/README.md`. Se firma
+  con la clave del kernel. El X260 solo descarga, y el deploy se niega si tendría que compilar.
 - **El runner atiende a un repositorio privado**: en este, público, cualquiera podría abrir
   un PR que se ejecutara en el X260.
 - **El runner, sin privilegios, solo puede pedir un commit**: `deploy-from-github.py`, como

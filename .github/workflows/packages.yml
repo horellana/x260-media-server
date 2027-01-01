@@ -1,0 +1,193 @@
+# Compila los paquetes de published-packages.scm, los firma y los publica junto al kernel,
+# para que el X260 los descargue: ver packages/README.md.  También para el Guix más reciente,
+# que es el que tendrá el X260 tras un "guix pull".
+name: packages
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - published-packages.scm
+      - ffmpeg-pausable-package.scm
+      - ffmpeg-pause.patch
+      - mergerfs-package.scm
+      - packages/**
+      - kernel/ci/**
+      - kernel/scripts/lib/**
+      - kernel/scripts/newest-guix.sh
+      - .github/workflows/packages.yml
+  push:
+    branches: [master]
+    paths:
+      - published-packages.scm
+      - ffmpeg-pausable-package.scm
+      - ffmpeg-pause.patch
+      - mergerfs-package.scm
+      - packages/**
+      - kernel/ci/**
+      - kernel/scripts/lib/**
+      - kernel/scripts/newest-guix.sh
+      - .github/workflows/packages.yml
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      guix:
+        description: "Commit de Guix del X260 (40 caracteres); vacío, el más reciente"
+        default: ""
+permissions:
+  contents: read
+# Solo se cancelan entre sí los de un mismo PR.
+concurrency:
+  group: packages-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+env:
+  SITE: https://horellana.github.io/x260-media-server
+jobs:
+  # Una sola vez, para que todos los trabajos usen el mismo Guix.
+  guix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      newest: ${{ steps.newest.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Guix
+        run: kernel/ci/setup-guix.sh
+      - name: Find the newest Guix
+        id: newest
+        env:
+          COMMIT: ${{ inputs.guix }}
+        run: |
+          # Solo admite un commit entero; sin él, busca el más reciente.
+          commit=$(kernel/scripts/newest-guix.sh "$RUNNER_TEMP/guix" ${COMMIT:+"$COMMIT"})
+          echo "commit=$commit" >>"$GITHUB_OUTPUT"
+  # Dos compilaciones en máquinas distintas: solo se firma si dan lo mismo.
+  build:
+    needs: guix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    outputs:
+      count: ${{ steps.build.outputs.count }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Guix
+        run: kernel/ci/setup-guix.sh
+      - name: Set up the newest Guix
+        env:
+          COMMIT: ${{ needs.guix.outputs.newest }}
+        run: kernel/scripts/newest-guix.sh "$RUNNER_TEMP/guix" "$COMMIT"
+      - name: Build the packages that the site lacks
+        id: build
+        run: >-
+          packages/build.sh "$RUNNER_TEMP/packages" "$SITE" guix "$RUNNER_TEMP/guix/bin/guix"
+          >>"$GITHUB_OUTPUT"
+      - name: Upload the packages
+        if: steps.build.outputs.count != '0'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          overwrite: true
+          name: packages
+          path: ${{ runner.temp }}/packages
+          retention-days: 14
+          if-no-files-found: error
+  confirm:
+    needs: guix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Guix
+        run: kernel/ci/setup-guix.sh
+      - name: Set up the newest Guix
+        env:
+          COMMIT: ${{ needs.guix.outputs.newest }}
+        run: kernel/scripts/newest-guix.sh "$RUNNER_TEMP/guix" "$COMMIT"
+      - name: Build the packages that the site lacks
+        id: build
+        run: >-
+          packages/build.sh "$RUNNER_TEMP/packages" "$SITE" guix "$RUNNER_TEMP/guix/bin/guix"
+          >>"$GITHUB_OUTPUT"
+  # También en un PR, donde no se firma: así se sabe antes de fusionar.
+  compare:
+    needs: [build, confirm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Compare both builds
+        env:
+          FIRST: ${{ needs.build.outputs.digest }}
+          SECOND: ${{ needs.confirm.outputs.digest }}
+        run: |
+          [[ -n "$FIRST" && "$FIRST" == "$SECOND" ]] || {
+            echo "las dos compilaciones no dan lo mismo: $FIRST y $SECOND" >&2
+            exit 1
+          }
+  publish:
+    needs: [guix, build, confirm, compare]
+    if: github.ref == 'refs/heads/master' && needs.build.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: substitutes
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    # El mismo grupo que los workflows del kernel: cada despliegue reemplaza el sitio.
+    concurrency:
+      group: kernel-substitute-site
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Guix
+        run: kernel/ci/setup-guix.sh
+      - name: Set up the newest Guix
+        env:
+          COMMIT: ${{ needs.guix.outputs.newest }}
+        run: |
+          kernel/scripts/newest-guix.sh "$RUNNER_TEMP/guix" "$COMMIT"
+          # Aquí y no en el paso que tiene la clave.
+          "$RUNNER_TEMP/guix/bin/guix" describe
+      - name: Download the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+      - name: Sign the packages and lay out the site
+        env:
+          SIGNING_KEY: ${{ secrets.SUBSTITUTE_SIGNING_KEY }}
+          PACKAGES_CONFIRMED_DIGEST: ${{ needs.confirm.outputs.digest }}
+        run: |
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/signing-key.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$SIGNING_KEY" >"$key"
+          # El script y lo que ejecuta solo reciben el archivo.
+          unset SIGNING_KEY
+          packages/make-site.sh "$RUNNER_TEMP/packages" "$key" "$RUNNER_TEMP/site" "$SITE" \
+            guix "$RUNNER_TEMP/guix/bin/guix"
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/site
+      - name: Wait for the uploaded site to be listed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: kernel/scripts/wait-for-artifact.sh github-pages
+      - name: Deploy the site
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Wait until the site shows it
+        run: >-
+          packages/wait-published.sh https://horellana.github.io/x260-media-server
+          "$RUNNER_TEMP/site"
