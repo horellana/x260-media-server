@@ -141,6 +141,17 @@ Cómo se compila, publica y actualiza: `kernel/README.md`.
   ajuste aparte en `system.xml` que viene desactivado. Skylake no puede con HEVC de 10 bits
   (casi todo el 4K), VP9, AV1 ni pasar HDR a SDR: eso va por CPU.
   Las miniaturas usan solo fotogramas clave: se desvían unos 3 s y el usuario lo aceptó.
+- **El vídeo que Jellyfin prepara para los navegadores va en RAM** (`jellyfin-transcodes`,
+  2027-01-01): en el SSD interno, cada parón suyo de 10-20 s congelaba la película. Chrome no
+  reproduce MKV ni E-AC3, así que casi todo pasa por ahí aunque no se convierta la imagen. En el
+  pool no: mergerfs elige el disco con más espacio libre, que es el viejo. Lleva `noswap` porque
+  la memoria de intercambio está en ese SSD, y solo cabe con `EnableThrottling` y
+  `EnableSegmentDeletion`, que impone `jellyfin-setup`.
+- **`jellyfin-transcodes-clean` cada 10 minutos**: si el navegador se cierra sin avisar, Jellyfin no
+  siempre borra lo preparado (VM, 2027-01-01). Con la RAM llena, ffmpeg entrega trozos vacíos sin error.
+- **Jellyfin usa un ffmpeg propio (`ffmpeg-pausable`)**: el de Guix no se puede pausar, y sin eso
+  `EnableThrottling` no hace nada ni avisa, y la RAM se llena en 2 minutos. `ffmpeg-pause.patch`
+  explica qué cambia. Al actualizar ffmpeg, comprobar en una VM que la pausa sigue funcionando.
 - **Copias sin Dolby Vision en `media/sin-dolby-vision`** (2026-12-30): al usuario no le gusta
   cómo se ve y lo desactiva en la app de la tele. Con el perfil 8 desactivado, la app rechaza
   también los que llevan HDR10 debajo, y el X260 los convierte por CPU y sin HDR. La copia se hace

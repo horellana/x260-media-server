@@ -15,8 +15,15 @@
 
 (define jellyfin (load "jellyfin-package.scm"))
 
+;; GitHub lo compila y el X260 lo descarga (packages/README.md).
+(define ffmpeg-pausable (load "ffmpeg-pausable-package.scm"))
+
 (define %jellyfin-state "/var/lib/jellyfin")
 (define %jellyfin-cache "/var/lib/jellyfin/cache")
+;; Lo que Jellyfin prepara para los navegadores, en RAM (ver CLAUDE.md).  Es la carpeta que
+;; usa si no se le indica otra.
+(define %jellyfin-transcodes (string-append %jellyfin-cache "/transcodes"))
+(define %jellyfin-transcodes-size "3G")
 
 (define %vaapi-device "/dev/dri/renderD128")
 
@@ -65,6 +72,12 @@
              (VaapiDevice #$%vaapi-device)
              (EnableHardwareEncoding "true")
              (EnableDecodingColorDepth10Hevc "false")
+             ;; Sin esto prepara la película entera (13 GB una de 1080p) y no cabe en la
+             ;; RAM: se para al llevar 3 minutos de ventaja y borra lo visto hace más de 3.
+             (EnableThrottling "true")
+             (ThrottleDelaySeconds "180")
+             (EnableSegmentDeletion "true")
+             (SegmentKeepSeconds "180")
              (HardwareDecodingCodecs
               #$@(map (lambda (codec) #~(string #$codec)) %vaapi-codecs))))
 
@@ -166,7 +179,7 @@
                                  (writable? #t)) ;conversión con la gráfica
             (map ro (list (string-append %pool "/torrents/completed")
                           (string-append %pool "/media")
-                          ffmpeg intel-media-driver/nonfree nss-certs font-dejavu
+                          ffmpeg-pausable intel-media-driver/nonfree nss-certs font-dejavu
                           "/sys/dev/char" "/sys/devices/pci0000:00"
                           "/etc/resolv.conf" "/etc/hosts" "/etc/nsswitch.conf"
                           "/etc/services" "/var/run/nscd")))
@@ -175,12 +188,87 @@
        "XDG_DATA_DIRS" "DOTNET_CLI_TELEMETRY_OPTOUT")
      #:namespaces (delq 'net %namespaces))))
 
+;; noswap: la memoria de intercambio está en el SSD interno, que es el que se quiere evitar.
+;; Si no se puede montar, Jellyfin arranca igual y usa el disco.
+(define jellyfin-transcodes-shepherd-service
+  (shepherd-service
+   (documentation "Carpeta en RAM para el vídeo que Jellyfin prepara al vuelo.")
+   (provision '(jellyfin-transcodes))
+   (requirement '(user-processes))
+   (modules (cons '(guix build utils) %default-modules))
+   (start
+    (with-imported-modules '((guix build utils))
+      #~(lambda _
+          (let* ((dir #$%jellyfin-transcodes)
+                 (user (getpwnam "jellyfin"))
+                 (uid (passwd:uid user))
+                 (gid (passwd:gid user)))
+            (catch #t
+              (lambda ()
+                (unless (zero? (system* #$(file-append util-linux "/bin/mountpoint")
+                                        "-q" dir))
+                  ;; Estas carpetas son de Jellyfin: con un enlace podría desviar lo que
+                  ;; sigue, que se hace como root.  Aquí Jellyfin ya está parado.
+                  (for-each (lambda (dir)
+                              (when (eq? 'symlink (and=> (false-if-exception (lstat dir))
+                                                         stat:type))
+                                (error "es un enlace:" dir)))
+                            (list #$%jellyfin-cache dir))
+                  ;; Restos de antes de usar la RAM: quedarían ocultos ocupando disco.
+                  (when (file-exists? dir) (delete-file-recursively dir))
+                  (for-each (lambda (dir)
+                              (mkdir-p dir)
+                              (chown dir uid gid)
+                              (chmod dir #o700))
+                            (list #$%jellyfin-cache dir))
+                  (unless (zero? (system* #$(file-append util-linux "/bin/mount")
+                                          "-t" "tmpfs" "-o"
+                                          (format #f "size=~a,noswap,nosuid,nodev,\
+noexec,mode=0700,uid=~a,gid=~a" #$%jellyfin-transcodes-size uid gid)
+                                          "jellyfin-transcodes" dir))
+                    (format #t "jellyfin-transcodes: sin RAM, se usará el disco~%"))))
+              (lambda (key . args)
+                (format #t "jellyfin-transcodes: ~s ~s~%" key args)))
+            #t))))
+   (stop #~(lambda _
+             (system* #$(file-append util-linux "/bin/umount") "-l"
+                      #$%jellyfin-transcodes)
+             #f))))
+
+;; Como jellyfin, no como root: solo borra archivos suyos.
+(define jellyfin-transcodes-clean
+  (program-file
+   "jellyfin-transcodes-clean"
+   #~(begin
+       (setenv "PATH" (string-join
+                       (map (lambda (dir) (string-append dir "/bin"))
+                            (list #$coreutils #$findutils #$grep))
+                       ":"))
+       (execl #$(file-append bash-minimal "/bin/bash") "bash"
+              #$(local-file "jellyfin-transcodes-clean.sh")
+              #$%jellyfin-transcodes "30"))))
+
+(define jellyfin-transcodes-clean-shepherd-service
+  (shepherd-service
+   (documentation "Borra el vídeo preparado que ya no usa nadie.")
+   (provision '(jellyfin-transcodes-clean))
+   (requirement '(user-processes jellyfin-transcodes))
+   (modules '((shepherd service timer)))
+   (start #~(make-timer-constructor
+             (cron-string->calendar-event "*/10 * * * *")
+             (command (list #$jellyfin-transcodes-clean)
+                      #:user "jellyfin" #:group "jellyfin"
+                      #:directory "/")
+             #:wait-for-termination? #t))
+   (stop #~(make-timer-destructor))
+   (actions (list shepherd-trigger-action))))
+
 (define jellyfin-shepherd-service
   (shepherd-service
    (documentation "Servidor multimedia Jellyfin.")
    (provision '(jellyfin))
    ;; Sin nscd, por lo mismo que rtorrent (ver x260-torrent.scm).
-   (requirement '(user-processes networking pool udev))
+   (requirement '(user-processes networking pool udev jellyfin-transcodes))
    (start
     #~(make-forkexec-constructor
        (list #$wait-for-network
@@ -190,7 +278,7 @@
              "--configdir" #$(string-append %jellyfin-state "/config")
              "--cachedir" #$%jellyfin-cache
              "--logdir" #$(string-append %jellyfin-state "/log")
-             "--ffmpeg" #$(file-append ffmpeg "/bin/ffmpeg"))
+             "--ffmpeg" #$(file-append ffmpeg-pausable "/bin/ffmpeg"))
        #:user "jellyfin" #:group "jellyfin"
        ;; rtorrent: leer las descargas.  video: usar la gráfica.
        #:supplementary-groups '("rtorrent" "video")
@@ -270,5 +358,7 @@
                                          (string-prefix? "torrents/completed/" folder))
                                        (append-map cddr %jellyfin-libraries)))))))
    (simple-service 'jellyfin shepherd-root-service-type
-                   (list jellyfin-shepherd-service
+                   (list jellyfin-transcodes-shepherd-service
+                         jellyfin-transcodes-clean-shepherd-service
+                         jellyfin-shepherd-service
                          jellyfin-copies-shepherd-service))))

@@ -16,7 +16,8 @@ shellcheck -x -P kernel -P SCRIPTDIR kernel/scripts/*.sh kernel/scripts/lib/*.sh
 shellcheck -s bash kernel/tests/boot-checks.sh
 # Los de la raíz: pool-disks.sh es sh; a los demás los ejecuta bash y no llevan "#!".
 shellcheck pool-disks.sh tests/*.sh
-shellcheck -s bash torrent-sort.sh wait-for-network.sh web-certificate.sh jellyfin-copies.sh
+shellcheck -s bash torrent-sort.sh wait-for-network.sh web-certificate.sh jellyfin-copies.sh \
+  jellyfin-transcodes-clean.sh
 shellcheck -x -P SCRIPTDIR packages/*.sh packages/tests/*.sh
 echo "== actionlint"
 actionlint
@@ -24,6 +25,7 @@ echo "== python"
 python3 -m unittest test_router_ipv6_sync test_web_certificate test_x260_metrics test_deploy_from_github
 echo "== jellyfin"
 tests/jellyfin-copies.sh
+tests/jellyfin-transcodes-clean.sh
 echo "== rtorrent"
 tests/torrent-sort.sh
 for test in packages/tests/test-*.sh kernel/tests/test-*.sh; do
