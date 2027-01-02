@@ -101,7 +101,7 @@ impl Source for Stremio<'_> {
     /// El servicio no pone cuota: el tope y la pausa son cortesía.
     fn limits(&self) -> Limits {
         Limits {
-            daily: Some(60),
+            daily: Some(150),
             reserve: 10,
         }
     }

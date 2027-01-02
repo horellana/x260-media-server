@@ -192,7 +192,7 @@ cuenta, y los que solo lo tienen en imagen (PGS) se buscan al final.
 Hace una pasada cada 10 minutos. Lo añadido, o visto por primera vez, en las últimas 72 h
 va antes. Cada fuente tiene su cupo de descargas al día, y lo antiguo deja una parte sin usar
 para lo nuevo: en OpenSubtitles.com, la cuota de la cuenta, reservando 5 (la mitad, si permite
-5 o menos); en Stremio, un tope propio de 60, reservando 10, con al menos un segundo entre
+5 o menos); en Stremio, un tope propio de 150, reservando 10, con al menos un segundo entre
 peticiones. Si no encuentra nada, vuelve a buscar ese vídeo al cabo de 1, 2, 4… días, hasta un
 máximo de 30.
 
@@ -285,9 +285,9 @@ cuota, no se repite hasta un día después. Una pasada se interrumpe sola a las 
 
 `run` y `clean` escriben un objeto JSON por línea. Campos fijos: `time` (UTC), `level`
 (`info`, `warn`, `error`), `event`, `message`, `command` (`run` o `clean`), `pass` (la
-invocación) y `seq`; según el caso, `video`, `source`, `candidate`, `error` (recortado a 500
-caracteres, ahí va lo que escriben ffmpeg y el alineador) y otros. No llevan contraseñas,
-claves ni enlaces de descarga. `register` es interactivo y escribe texto.
+invocación) y `seq`; según el caso, `video` (un episodio, como «Serie T01E12»), `source`,
+`candidate`, `error` (recortado a 500 caracteres, ahí va lo que escriben ffmpeg y el
+alineador) y otros. No llevan contraseñas, claves ni enlaces de descarga. `register` es interactivo y escribe texto.
 
 | `event` | Cuándo |
 |---|---|

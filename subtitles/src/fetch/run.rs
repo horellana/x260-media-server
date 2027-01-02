@@ -153,8 +153,8 @@ impl Work {
         self.recent.is_some() && !self.item.streams().iter().any(Stream::is_marked)
     }
 
-    fn name(&self) -> &str {
-        self.item.name.as_deref().unwrap_or(&self.item.id)
+    fn name(&self) -> String {
+        self.item.label()
     }
 }
 
@@ -716,6 +716,11 @@ impl Pass<'_> {
         }
         if now >= quota.reset {
             quota.remaining = limits.daily;
+        } else if let (Some(daily), Some(before), Some(left)) =
+            (limits.daily, quota.allowed, quota.remaining)
+        {
+            // Si una versión nueva cambia el tope propio, vale desde ya; lo gastado cuenta.
+            quota.remaining = Some(daily.saturating_sub(before.saturating_sub(left)));
         }
         quota.allowed = limits.daily.or(quota.allowed);
         let reserve = match quota.allowed {

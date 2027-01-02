@@ -241,6 +241,36 @@ class Registros(Observed):
             self.now += 60
         self.assertEqual(len(set(passes)), 3, "el id de pasada se repite")
 
+    def test_un_episodio_se_nombra_con_su_serie_temporada_y_numero(self):  # T107
+        series_id = self.jf.new_id()
+        self.jf.series[series_id] = {"Id": series_id, "Name": "Serie", "Type": "Series",
+                                     "ProviderIds": {"Imdb": "tt0903747"}}
+        cases = [   # datos del episodio y cómo se registra
+            ({"SeriesName": "Serie", "ParentIndexNumber": 1, "IndexNumber": 12}, "Serie T01E12"),
+            ({"SeriesName": "Serie", "ParentIndexNumber": 0, "IndexNumber": 3}, "Serie T00E03"),
+            ({"SeriesName": "Serie", "ParentIndexNumber": 2, "IndexNumber": 105}, "Serie T02E105"),
+            ({"SeriesName": "Serie", "ParentIndexNumber": 1}, "Serie: Episodio x"),
+            ({"ParentIndexNumber": 1, "IndexNumber": 4}, "Episodio x"),
+            ({"SeriesName": " ", "ParentIndexNumber": 1, "IndexNumber": 5}, "Episodio x"),
+        ]
+        for n, (data, expected) in enumerate(cases):
+            with self.subTest(expected, n=n):
+                item = self.video(f"serie/{n}.mkv", kind="Episode", SeriesId=series_id,
+                                  Name="Episodio x", providers={}, **data)
+                self.execute("run", expect=0)
+                records = [r for r in self.records if "video" in r]
+                self.assertTrue(records, self.log)
+                self.assertEqual({r["video"] for r in records}, {expected}, records)
+                self.assertTrue(all(f"«{expected}»" in r["message"] for r in records), records)
+                self.jf.items.remove(item)
+
+    def test_la_limpieza_nombra_el_episodio_igual(self):  # T107
+        self.jf.add_item(self.media / "e.mkv", [marked(), stream()], Name="Episodio 12",
+                         SeriesName="Serie", ParentIndexNumber=1, IndexNumber=12)
+        self.execute("clean", expect=0)
+        self.assertEqual([r["video"] for r in self.events("subtitle_removed")],
+                         ["Serie T01E12"], self.log)
+
     def test_una_pasada_registra_lo_que_hace_con_cada_video(self):  # T96
         a, b, c, d = (item["Name"] for item in self.library())
         self.execute("run", expect=0)
@@ -486,7 +516,7 @@ class Medidas(Observed):
         self.assert_errors(m)
         self.assertEqual((m("source_paused", source="stremio"),
                           m("source_paused", source="opensubtitles")), (0, 0))
-        self.assertEqual(m("source_quota_remaining", source="stremio"), 57)
+        self.assertEqual(m("source_quota_remaining", source="stremio"), 147)
         self.assertIsNone(m.get("source_quota_remaining", source="opensubtitles"))
         self.assertEqual((m("passes_total", result="ok"),
                           m("passes_total", result="error")), (1, 0))
