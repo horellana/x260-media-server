@@ -41,6 +41,8 @@ pub struct Item {
     #[serde(default)]
     pub series_id: Option<String>,
     #[serde(default)]
+    pub series_name: Option<String>,
+    #[serde(default)]
     pub parent_index_number: Option<i64>,
     #[serde(default)]
     pub index_number: Option<i64>,
@@ -99,6 +101,17 @@ impl Stream {
 impl Item {
     pub fn streams(&self) -> &[Stream] {
         self.media_streams.as_deref().unwrap_or_default()
+    }
+
+    /// Cómo se nombra en los registros: muchos episodios se llaman solo «Episodio 12».
+    pub fn label(&self) -> String {
+        let name = self.name.as_deref().unwrap_or(&self.id);
+        let series = self.series_name.as_deref().map_or("", str::trim);
+        match (series, self.parent_index_number, self.index_number) {
+            ("", _, _) => name.to_owned(),
+            (_, Some(season), Some(number)) => format!("{series} T{season:02}E{number:02}"),
+            _ => format!("{series}: {name}"),
+        }
     }
 
     /// Jellyfin lista los vídeos antes de analizarlos, sin pistas todavía.

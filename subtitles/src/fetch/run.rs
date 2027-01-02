@@ -153,8 +153,8 @@ impl Work {
         self.recent.is_some() && !self.item.streams().iter().any(Stream::is_marked)
     }
 
-    fn name(&self) -> &str {
-        self.item.name.as_deref().unwrap_or(&self.item.id)
+    fn name(&self) -> String {
+        self.item.label()
     }
 }
 

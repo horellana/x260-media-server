@@ -285,9 +285,9 @@ cuota, no se repite hasta un día después. Una pasada se interrumpe sola a las 
 
 `run` y `clean` escriben un objeto JSON por línea. Campos fijos: `time` (UTC), `level`
 (`info`, `warn`, `error`), `event`, `message`, `command` (`run` o `clean`), `pass` (la
-invocación) y `seq`; según el caso, `video`, `source`, `candidate`, `error` (recortado a 500
-caracteres, ahí va lo que escriben ffmpeg y el alineador) y otros. No llevan contraseñas,
-claves ni enlaces de descarga. `register` es interactivo y escribe texto.
+invocación) y `seq`; según el caso, `video` (un episodio, como «Serie T01E12»), `source`,
+`candidate`, `error` (recortado a 500 caracteres, ahí va lo que escriben ffmpeg y el
+alineador) y otros. No llevan contraseñas, claves ni enlaces de descarga. `register` es interactivo y escribe texto.
 
 | `event` | Cuándo |
 |---|---|

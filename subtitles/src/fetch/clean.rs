@@ -151,7 +151,7 @@ fn remove(options: &Options, settings: &Settings, tally: &mut Tally) -> Result<b
                 Level::Info,
                 "subtitle_removed",
                 "borrado un subtítulo marcado que ya sobraba",
-                json!({ "video": fresh.name }),
+                json!({ "video": fresh.label() }),
             );
         };
         if let Some(e) = failure {
@@ -160,7 +160,7 @@ fn remove(options: &Options, settings: &Settings, tally: &mut Tally) -> Result<b
                 Level::Error,
                 "jellyfin_error",
                 "no se puede limpiar un vídeo; se deja para otra vez",
-                json!({ "video": item.name, "error": e }),
+                json!({ "video": item.label(), "error": e }),
             );
             success = false;
         }

@@ -285,7 +285,7 @@ class RealJellyfin(unittest.TestCase):
         wait_for(f"aparece lo subido a {name}",
                  lambda: len(self.subtitles(name)) > before, 30)
 
-    def program(self, order, stdin="", expect=0):
+    def program(self, order, stdin="", expect=0, media=None):
         jellyfin = ["--jellyfin-url", self.url]
         account = ["--account-file", str(self.secrets / "cuenta.json")]
         key = ["--admin-key-file", str(self.secrets / "clave")]
@@ -294,7 +294,7 @@ class RealJellyfin(unittest.TestCase):
             "run": jellyfin + account + [
                 "--state-dir", str(self.state),
                 "--opensubtitles-file", str(self.secrets / "os.json"),
-                "--media-root", str(self.media), "--ffmpeg", FFMPEG],
+                "--media-root", str(media or self.media), "--ffmpeg", FFMPEG],
             "clean": jellyfin + key}
         # Sin el reloj simulado: las esperas a que Jellyfin muestre lo subido son reales.
         env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp), "LANG": "C.UTF-8",
@@ -476,6 +476,31 @@ class RealJellyfin(unittest.TestCase):
         self.assertEqual(self.osub.downloads(), downloads)
         self.assertEqual(len(self.osub.searches()), searches)
         self.assertEqual(self.stremio.requests(), stremio)
+
+    def test_7_un_episodio_se_registra_con_su_serie_temporada_y_numero(self):  # T107
+        tv = self.tmp / "series"
+        path = tv / "Mi serie (2010)" / "Season 01" / "Mi serie S01E12.mkv"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(self.videos["Dudoso (2002)"].read_bytes() + bytes(8))
+        os.utime(path, (time.time() - 600,) * 2)
+        self.expect("POST", "/Library/VirtualFolders?name=Series&collectionType=tvshows"
+                    "&refreshLibrary=true",
+                    {"LibraryOptions": {
+                        "PathInfos": [{"Path": str(tv)}], "SaveSubtitlesWithMedia": False,
+                        "TypeOptions": [{"Type": kind, "MetadataFetchers": [],
+                                         "ImageFetchers": []}
+                                        for kind in ("Series", "Season", "Episode")]}},
+                    token=self.admin)
+
+        def indexed():
+            [item] = self.expect("GET", "/Items?Recursive=true&IncludeItemTypes=Episode"
+                                 "&Fields=MediaStreams", token=self.admin)["Items"]
+            return item if item.get("MediaStreams") and item.get("SeriesName") else None
+
+        item = wait_for("el episodio aparece con su serie", indexed)
+        output = self.program("run", media=tv)
+        names = {r["video"] for r in map(json.loads, output.splitlines()) if "video" in r}
+        self.assertEqual(names, {f"{item['SeriesName']} T01E12"}, output)
 
 
 # Antes de crear ningún hilo.
