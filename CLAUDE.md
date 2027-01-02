@@ -69,9 +69,9 @@ En orden:
    -device e1000e,netdev=n` `-m 6000`, y `-vga cirrus`.
    Con menos memoria o sin gráfica, Jellyfin se reinicia sin parar aunque `herd status` lo
    dé por arrancado: comprobar que responde en `/System/Info/Public`.
-3. Aplicar en el X260 y comprobar `sudo herd status`. `reconfigure` no reinicia
-   los servicios en marcha: por ejemplo, un cambio de firewall no surte efecto
-   hasta `sudo herd restart nftables`.
+3. Desplegar en el X260 (ver `README.md`) y comprobar `sudo herd status`. El deploy no
+   reinicia lo protegido: por ejemplo, un cambio de firewall no surte efecto hasta
+   reiniciar el equipo o `sudo herd restart nftables`.
 
 ## Kernel propio (`linux-x260`)
 
@@ -259,6 +259,13 @@ Uso: `README.md`.
   un PR que se ejecutara en el X260.
 - **El runner, sin privilegios, solo puede pedir un commit**: `deploy-from-github.py`, como
   root, comprueba por su cuenta que está en `master` y pasó el CI. No darle más acceso.
+- **Se reinicia todo salvo una lista de protegidos y lo que arrastre a uno**: `herd restart`
+  reinicia también a los dependientes, y dice que fue bien aunque no arranquen, así que se
+  mira `herd status`, y que conserven el mismo proceso: uno que muere y se relanza sin parar
+  figura como en marcha (VM, 2027-01-02). `guix-daemon` está protegido porque la vuelta atrás lo necesita, y el
+  runner no depende de `github-deploy` para que reiniciar uno no corte el trabajo del otro.
+- **El deploy pregunta a Jellyfin con una clave de API**: `/Sessions` solo muestra las
+  sesiones de todos a un administrador.
 - **Socket de Shepherd, no sondeos**: el programa solo corre durante un deploy.
 - **El firewall descarta todo el IPv6 del runner, salvo DNS**: GitHub no lo usa, y las direcciones de la
   casa son públicas y cambian, así que no se distinguen de Internet. En IPv4 no llega a la
