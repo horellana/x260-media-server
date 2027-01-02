@@ -22,6 +22,7 @@
 (load "x260-torrent.scm")              ;define torrent-services
 (load "x260-jellyfin.scm")             ;define jellyfin-services
 (load "x260-router.scm")               ;define router-services
+(load "x260-subtitles.scm")            ;define subtitles-services
 (load "x260-accounts.scm")             ;define accounts-services
 (load "x260-monitoring.scm")           ;define monitoring-services
 (load "x260-web.scm")                  ;define web-services
@@ -108,6 +109,7 @@
     torrent-services
     jellyfin-services
     router-services
+    subtitles-services
     accounts-services
     monitoring-services
     web-services

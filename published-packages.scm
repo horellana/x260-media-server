@@ -2,4 +2,5 @@
 ;; los descarga (ver packages/README.md).  Añadir uno aquí autoriza a firmarlo con la clave
 ;; del kernel: lo que esa clave firma se ejecuta como root en el X260.
 (list (load "ffmpeg-pausable-package.scm")
-      (load "mergerfs-package.scm"))
+      (load "mergerfs-package.scm")
+      (load "jellyfin-subtitles-package.scm"))

@@ -1,8 +1,16 @@
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import pathlib
+import re
+import shutil
+import subprocess
+import sys
 import tempfile
+import threading
+import time
 import unittest
 
 spec = importlib.util.spec_from_file_location(
@@ -217,6 +225,291 @@ class NetworkTest(unittest.TestCase):
 
     def test_firewall_down_gives_no_counters(self):
         self.assertEqual(m.parse_counters(""), [])
+
+
+RUN_METRICS = """\
+# HELP subtitles_videos Videos por estado.
+# TYPE subtitles_videos gauge
+subtitles_videos{state="missing"} 3
+subtitles_videos{state="synchronized"} 40
+# HELP subtitles_downloads_total Descargas.
+# TYPE subtitles_downloads_total counter
+subtitles_downloads_total{source="stremio",result="ok"} 12
+# TYPE subtitles_library_videos gauge
+subtitles_library_videos 43
+subtitles_cpu_seconds_total{process="children"} 12.5
+subtitles_errors_total{kind="source"} 2
+subtitles_last_pass_timestamp_seconds 1798794000.25
+"""
+RUN_SERIES = {
+    ("subtitles_videos", (("state", "missing"),)): 3,
+    ("subtitles_videos", (("state", "synchronized"),)): 40,
+    ("subtitles_downloads_total", (("result", "ok"), ("source", "stremio"))): 12,
+    ("subtitles_library_videos", ()): 43,
+    ("subtitles_cpu_seconds_total", (("process", "children"),)): 12.5,
+    ("subtitles_errors_total", (("kind", "source"),)): 2,
+    ("subtitles_last_pass_timestamp_seconds", ()): 1798794000.25,
+}
+CLEAN_METRICS = "# TYPE subtitles_clean_last_removed gauge\nsubtitles_clean_last_removed 4\n"
+CLEAN_SERIES = {("subtitles_clean_last_removed", ()): 4}
+NUMBER = r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+
+
+class ImportTest(unittest.TestCase):
+    """Copia a la carpeta de node-exporter las métricas de programas sin privilegios.
+
+    Interfaz: `m.Imports(["PREFIJO=RUTA", ...], destino).collect()`.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = pathlib.Path(tmp.name).resolve()
+        for name in ("run", "clean", "out"):
+            (self.tmp / name).mkdir()
+        self.run = self.tmp / "run" / "subtitles.prom"
+        self.clean = self.tmp / "clean" / "subtitles.prom"
+        self.out = self.tmp / "out" / "subtitles.prom"
+        self.specs = [f"subtitles_={self.run}", f"subtitles_clean_={self.clean}"]
+        self.printed = io.StringIO()
+        self.imports = None
+
+    def collect(self):
+        """Una recogida, que no puede tardar ni fallar."""
+        if self.imports is None:
+            self.imports = m.Imports(self.specs, str(self.out))
+        errors = []
+
+        def work():
+            try:
+                self.imports.collect()
+            except BaseException as error:
+                errors.append(error)
+
+        thread = threading.Thread(target=work, daemon=True)
+        with contextlib.redirect_stdout(self.printed), \
+             contextlib.redirect_stderr(self.printed):
+            thread.start()
+            thread.join(2)
+        if thread.is_alive():
+            # Suelta la lectura de una FIFO antes de fallar.
+            with contextlib.suppress(OSError):
+                os.close(os.open(self.run, os.O_WRONLY | os.O_NONBLOCK))
+            self.fail("la recogida se queda esperando")
+        self.assertEqual(errors, [])
+
+    def series(self):
+        """Lo publicado, comprobando que node-exporter podrá leerlo: si una línea no le
+        vale, descarta el archivo entero."""
+        try:
+            text = self.out.read_text("ascii")
+        except FileNotFoundError:
+            return {}
+        self.assertTrue(text == "" or text.endswith("\n"), text[-100:])
+        found, typed = {}, set()
+        label = r'[a-z]+="[a-z0-9_.-]{1,64}"'
+        for line in text.splitlines():
+            if not line:
+                continue
+            kind = re.fullmatch(r"# TYPE (subtitles_\w+) (counter|gauge)", line)
+            if kind:
+                self.assertNotIn(kind[1], typed, "TYPE repetido")
+                self.assertNotIn(kind[1], {name for name, _ in found}, "TYPE tardío")
+                typed.add(kind[1])
+                continue
+            sample = re.fullmatch(
+                rf"(subtitles_\w+)(?:\{{((?:{label}(?:,{label})*)?)\}})? ({NUMBER})", line)
+            self.assertTrue(sample, f"línea no válida: {line!r}")
+            pairs = re.findall(r'([a-z]+)="([^"]*)"', sample[2] or "")
+            self.assertEqual(len(dict(pairs)), len(pairs), line)
+            key = (sample[1], tuple(sorted(pairs)))
+            self.assertNotIn(key, found, "serie repetida")
+            found[key] = float(sample[3])
+        return found
+
+    def test_publishes_the_metrics_of_both_programs_without_their_help(self):
+        self.run.write_text(RUN_METRICS)
+        self.clean.write_text(CLEAN_METRICS)
+        self.collect()
+        self.assertEqual(self.series(), {**RUN_SERIES, **CLEAN_SERIES})
+        text = self.out.read_text()
+        self.assertIn("# TYPE subtitles_downloads_total counter\n", text)
+        self.assertNotIn("HELP", text)
+        self.assertEqual(self.printed.getvalue(), "")
+
+    def test_each_program_can_only_publish_its_own_prefix(self):
+        self.run.write_text("subtitles_library_videos 1\n"
+                            "subtitles_clean_last_errors 99\n"
+                            "# TYPE x260_service_up counter\n"
+                            'x260_service_up{state="a"} 0\n'
+                            "up 0\n")
+        self.clean.write_text("subtitles_clean_last_removed 4\n"
+                              "subtitles_library_videos 99\n"
+                              "x260_smart_passed 0\n")
+        self.collect()
+        self.assertEqual(self.series(), {("subtitles_library_videos", ()): 1, **CLEAN_SERIES})
+
+    def test_invalid_lines_are_dropped_one_by_one(self):
+        long = "a" * 64
+        bad = ['subtitles_a{video="peli"} 1', 'subtitles_a{state="Con Mayusculas"} 1',
+               f'subtitles_a{{state="{long}a"}} 1', 'subtitles_a{state=""} 1',
+               'subtitles_a{state="a\\"b"} 1', 'subtitles_a{state="a",state="b"} 1',
+               'subtitles_a{state="a"', "subtitles_a{state=a} 1", "subtitles_a NaN",
+               "subtitles_a +Inf", "subtitles_a -Inf", "subtitles_a 1e999",
+               "subtitles_a SECRETO", "subtitles_a", "subtitles_a 1 1798794000",
+               "subtitles_a-b 1", "subtitles_é 1", "# TYPE subtitles_h histogram",
+               "# TYPE subtitles_s summary", "SECRETO de otro archivo"]
+        good = ["subtitles_ok 1", f'subtitles_ok{{state="{long}"}} 2',
+                'subtitles_ok{source="a.b-c_0"} -1.5e3']
+        self.run.write_text("\n".join(bad[:10] + good + bad[10:]) + "\n", "utf-8")
+        for _ in range(3):
+            self.collect()
+        self.assertEqual(self.series(), {
+            ("subtitles_ok", ()): 1,
+            ("subtitles_ok", (("state", long),)): 2,
+            ("subtitles_ok", (("source", "a.b-c_0"),)): -1500,
+        })
+        self.assertNotRegex(self.out.read_text(), "histogram|summary|SECRETO")
+        self.assertNotIn("SECRETO", self.printed.getvalue())
+        self.assertLessEqual(len(self.printed.getvalue().splitlines()), 1)
+
+    def test_repeated_series_and_types_do_not_spoil_the_file(self):
+        self.run.write_text('subtitles_a{source="x",result="ok"} 1\n'
+                            'subtitles_a{result="ok",source="x"} 2\n'
+                            "# TYPE subtitles_a gauge\n"
+                            "# TYPE subtitles_b gauge\n"
+                            "# TYPE subtitles_b counter\n"
+                            "subtitles_b 3\nsubtitles_b 4\n")
+        self.collect()
+        found = self.series()       # comprueba que no hay repetidos
+        self.assertEqual(len(found), 2, found)
+
+    def test_publishes_at_most_500_series(self):
+        def series(count):
+            return "".join(f'subtitles_a{{state="s{i}"}} {i}\n' for i in range(count))
+
+        self.run.write_text(series(500))
+        self.collect()
+        self.assertEqual(len(self.series()), 500)
+        self.run.write_text(series(600))
+        self.collect()
+        self.assertLessEqual(len(self.series()), 500)
+
+    def test_a_missing_file_is_not_an_error(self):
+        self.clean.write_text(CLEAN_METRICS)
+        self.collect()
+        self.assertEqual(self.series(), CLEAN_SERIES)
+        self.run.write_text(RUN_METRICS)
+        self.collect()
+        self.run.unlink()
+        shutil.rmtree(self.run.parent)
+        self.collect()
+        self.assertEqual(self.series(), CLEAN_SERIES)
+        self.assertEqual(self.printed.getvalue(), "")
+
+    def rejected(self, spoil):
+        """Un archivo que dejó de valer: sus series desaparecen, las otras siguen y se avisa
+        una sola vez, sin copiar nada de su contenido."""
+        self.run.write_text(RUN_METRICS)
+        self.clean.write_text(CLEAN_METRICS)
+        self.collect()
+        self.assertEqual(self.series(), {**RUN_SERIES, **CLEAN_SERIES})
+        self.run.unlink()
+        spoil()
+        for _ in range(3):
+            self.collect()
+            self.assertEqual(self.series(), CLEAN_SERIES)
+        printed = self.printed.getvalue()
+        self.assertEqual(len(printed.splitlines()), 1, printed)
+        self.assertNotIn("SECRETO", printed)
+        self.assertNotIn("subtitles_library_videos", printed)
+
+    def test_a_link_to_another_file_is_not_followed(self):
+        private = self.tmp / "private"
+        private.write_text("subtitles_library_videos 1\nSECRETO\n")
+        self.rejected(lambda: self.run.symlink_to(private))
+
+    def test_a_folder_that_is_a_link_is_not_followed(self):
+        def spoil():
+            elsewhere = self.tmp / "elsewhere"
+            elsewhere.mkdir()
+            (elsewhere / "subtitles.prom").write_text("subtitles_library_videos 1\n")
+            self.run.parent.rmdir()
+            self.run.parent.symlink_to(elsewhere)
+
+        self.rejected(spoil)
+
+    def test_a_fifo_is_rejected_without_waiting_for_a_writer(self):
+        self.rejected(lambda: os.mkfifo(self.run))
+
+    def test_a_directory_is_rejected(self):
+        self.rejected(self.run.mkdir)
+
+    def test_a_file_over_64_kib_is_rejected(self):
+        def of_size(size):
+            line = "subtitles_library_videos 7\n"
+            return line + "#" * (size - len(line) - 1) + "\n"
+
+        self.run.write_text(of_size(64 * 1024))
+        self.collect()
+        self.assertEqual(self.series(), {("subtitles_library_videos", ()): 7})
+        self.printed.seek(0)
+        self.printed.truncate()
+        self.imports = None
+        self.rejected(lambda: self.run.write_text(of_size(64 * 1024 + 1)))
+
+    @unittest.skipIf(os.geteuid() == 0, "root lee cualquier archivo")
+    def test_an_unreadable_file_is_rejected(self):
+        def spoil():
+            self.run.write_text("subtitles_library_videos 1\n")
+            self.run.chmod(0)
+
+        self.rejected(spoil)
+
+    def test_bytes_that_are_not_text_do_not_stop_the_collection(self):
+        self.run.write_bytes(b"subtitles_a\xff\xfe 1\n\x00SECRETO\n")
+        self.clean.write_text(CLEAN_METRICS)
+        self.collect()
+        self.assertEqual(self.series(), CLEAN_SERIES)
+        self.assertNotIn("SECRETO", self.printed.getvalue())
+
+    def test_the_published_file_is_replaced_whole_and_readable_by_node_exporter(self):
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.run.write_text("subtitles_library_videos 1\n")
+        self.collect()
+        self.assertEqual(self.out.stat().st_mode & 0o777, 0o644)
+        with open(self.out) as old:
+            self.run.write_text("subtitles_library_videos 2\n")
+            self.collect()
+            # Quien lo estaba leyendo sigue viendo el anterior completo.
+            self.assertIn("subtitles_library_videos 1", old.read())
+        self.assertEqual(self.series(), {("subtitles_library_videos", ()): 2})
+        self.assertEqual(os.listdir(self.out.parent), ["subtitles.prom"])
+
+    def test_the_program_keeps_publishing_its_own_metrics_with_a_bad_import(self):
+        os.mkfifo(self.run)
+        self.clean.write_text(CLEAN_METRICS)
+        main = self.tmp / "out" / "x260.prom"
+        nothing = shutil.which("true")
+        command = [sys.executable, str(pathlib.Path(__file__).with_name("x260-metrics.py")),
+                   str(main), "--smartctl", nothing, "--herd", nothing, "--nft", nothing,
+                   "--services", "uno", "--pool", str(self.tmp),
+                   "--pool-disks", str(self.tmp / "disco")]
+        for spec in self.specs:
+            command += ["--import", spec]
+        log = open(self.tmp / "log", "w+")
+        self.addCleanup(log.close)
+        process = subprocess.Popen(command, stdout=log, stderr=log)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        deadline = time.monotonic() + 5
+        while not (main.exists() and self.out.exists()):
+            if process.poll() is not None or time.monotonic() > deadline:
+                log.seek(0)
+                self.fail(f"no publica las métricas: {log.read()[-400:]}")
+            time.sleep(0.05)
+        self.assertIn("x260_pool_disk_present", main.read_text())
+        self.assertEqual(self.series(), CLEAN_SERIES)
 
 
 if __name__ == "__main__":

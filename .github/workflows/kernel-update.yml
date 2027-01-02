@@ -147,6 +147,9 @@ jobs:
         run: kernel/scripts/checkout-kernel-update.sh "$RUNNER_TEMP/bundle/kernel-update.bundle" "$COMMIT"
       - name: Install Guix
         run: kernel/ci/setup-guix.sh
+      # For the subtitle tests, as in ci.yml.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Run the tests
         run: kernel/tests/run.sh
   # Compiles the kernel and boots it: nothing is taken from an earlier build.
