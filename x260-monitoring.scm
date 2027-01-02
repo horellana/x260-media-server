@@ -33,7 +33,7 @@
 
 ;; Servicios de Shepherd que siempre deben estar en marcha.
 (define %watched-services
-  '("rtorrent" "flood" "jellyfin" "pool" "pool-disks" "ssh-daemon" "ntpd" "nftables"
+  '("rtorrent" "flood" "jellyfin" "jellyfin-subtitles" "pool" "pool-disks" "ssh-daemon" "ntpd" "nftables"
     "NetworkManager" "grafana" "victoria-metrics" "loki" "vector"
     "nginx" "web-certificate" "avahi-daemon"))
 
@@ -162,6 +162,14 @@ transforms:
           }
         }
       }
+      # Los subtítulos escriben JSON: la línea se queda como está y su fecha manda.
+      if name == \"jellyfin-subtitles\" || name == \"jellyfin-subtitles-clean\" {
+        r, err = parse_json(line)
+        if err == null {
+          t, err = parse_timestamp(r.time, \"%+\")
+          if err == null { .timestamp = t }
+        }
+      }
       if app == \"linux\" { app = \"kernel\" }
       if app == \"kernel\" && contains(line, \"fw-bloqueado \") { app = \"firewall\" }
       app = replace(app, r'-sandboxed$', \"\")
@@ -255,9 +263,12 @@ groups:
     folder: X260
     interval: 1m
     rules:"
+    ;; Solo x260.prom: el otro archivo, que cambia aunque x260-metrics deje de medir, lo
+    ;; taparía.  Con "+" y no "or": sin etiquetas, "or" se quedaría siempre con la izquierda.
     (rule "sin-metricas" "Sin métricas"
-          "1 - min(up) or (time() - max(node_textfile_mtime_seconds) > bool 180)" 0 "3m"
-          "node-exporter o x260-metrics no responde." #:no-data "Alerting")
+          (string-append "(1 - min(up)) + (time() - max(node_textfile_mtime_seconds"
+                         "{file=\"" %textfile-directory "/x260.prom\"}) > bool 180)")
+          0 "3m" "node-exporter o x260-metrics no responde." #:no-data "Alerting")
     (rule "servicio" "Servicio caído"
           "1 - x260_service_up" 0 "3m"
           "{{ $labels.service }} no está en marcha.")
@@ -310,6 +321,22 @@ groups:
     (rule "luz" "Corte de luz"
           "1 - max(node_power_supply_online{power_supply=\"AC\"})" 0 "1m"
           "El X260 funciona con batería.")
+    ;; Sin ninguna pasada buena todavía, se cuenta desde las primeras métricas.
+    (rule "subtitulos-sin-pasada" "Subtítulos sin pasada buena"
+          (string-append "time() - (max(subtitles_last_success_timestamp_seconds > 0)"
+                         " or min(tfirst_over_time(subtitles_pass_running[30d])))")
+          43200 "0s" "Hace más de 12 horas que no termina bien una búsqueda de subtítulos.")
+    ;; La media y no el valor: al acabar cada pausa hay un instante sin ella hasta el
+    ;; siguiente fallo.  Con menos de 23 h de datos no avisa.
+    (rule "subtitulos-fuente" "Fuente de subtítulos caída"
+          (string-append "avg_over_time(subtitles_source_paused[24h])"
+                         " and lifetime(subtitles_source_paused[24h]) > 82800")
+          0.9 "0s" "{{ $labels.source }} lleva 24 horas en pausa.")
+    (rule "subtitulos-limpieza" "Limpieza de subtítulos sin terminar"
+          (string-append
+           "time() - (max(subtitles_clean_last_success_timestamp_seconds > 0)"
+           " or min(tfirst_over_time(subtitles_clean_last_pass_timestamp_seconds[30d])))")
+          86400 "0s" "Hace más de 24 horas que no termina bien la limpieza de marcados.")
     (rule "reinicio" "El X260 se ha reiniciado"
           "(time() - node_boot_time_seconds) < bool 600" 0 "0s"
           "Arrancó hace menos de 10 minutos.")
@@ -479,6 +506,10 @@ default_home_dashboard_path = " (local-file "grafana-x260.json") "
                     "--herd" #$(file-append shepherd-1.0 "/bin/herd")
                     "--services" #$(string-join %watched-services ",")
                     "--pool" #$%pool
+                    ;; Las métricas de los subtítulos (x260-subtitles.scm).  node-exporter
+                    ;; no lee sus carpetas: aquí se filtran.
+                    "--import" #$(string-append "subtitles_=" %subtitles-metrics-file)
+                    "--import" #$(string-append "subtitles_clean_=" %clean-metrics-file)
                     "--pool-disks"
                     #$(string-join (map (lambda (disk)
                                           (car (string-split disk #\=)))

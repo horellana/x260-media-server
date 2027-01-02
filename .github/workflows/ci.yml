@@ -23,6 +23,10 @@ jobs:
           persist-credentials: false
       - name: Install Guix
         run: kernel/ci/setup-guix.sh
+      # The subtitle tests isolate themselves from the network in user namespaces, which
+      # Ubuntu 24.04 restricts with AppArmor.  Lifted only on this throwaway runner.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Run the tests
         run: kernel/tests/run.sh
       - name: Check the firewall rules
@@ -52,3 +56,16 @@ jobs:
           done
       - name: Build the system
         run: tests/build-system.sh "$RUNNER_TEMP/nonguix"
+      # The subtitle tests isolate themselves from the network in user namespaces, which
+      # Ubuntu 24.04 restricts with AppArmor.  Lifted only on this throwaway runner.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Against the real ffmpeg and Jellyfin, with the build that has the test hooks.
+      - name: Test the subtitles with ffmpeg and Jellyfin
+        run: |
+          program=$(guix build -e '(begin
+            (load (string-append (getcwd) "/jellyfin-subtitles-package.scm"))
+            jellyfin-subtitles/test-hooks)')
+          export SUBTITLES_BIN=$program/bin/jellyfin-subtitles
+          tests/subtitle-audio.sh
+          tests/jellyfin-api.sh

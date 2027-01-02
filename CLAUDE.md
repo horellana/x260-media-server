@@ -34,9 +34,17 @@ el X260 por SSH (`ssh x260`, definido en el repositorio `guix-home`).
 
 En cada push, GitHub ejecuta `kernel/tests/run.sh` (scripts, workflows y Python),
 `tests/firewall.sh` (reglas válidas; solo funciona allí) y `tests/build-system.sh` (compila
-`x260.scm` entero). Si cambian el kernel o el firewall, también
+`x260.scm` entero) y prueba `jellyfin-subtitles` con ffmpeg y un Jellyfin reales
+(`tests/subtitle-audio.sh` y `tests/jellyfin-api.sh`). Si cambian el kernel o el firewall, también
 `kernel/scripts/boot-test.sh`: arranca el kernel en una VM antes de publicarlo. **El CI no
-arranca los servicios** (rtorrent, Jellyfin, Grafana…): eso se prueba a mano.
+arranca los servicios del sistema**: fuera de las pruebas de rtorrent (su configuración) y de
+subtítulos (un Jellyfin real en `tests/jellyfin-api.sh`), se prueba a mano.
+
+Las pruebas de los subtítulos (`test_jellyfin_subtitles.py`, `test_subtitle_align.py`,
+`test_subtitle_observability.py` y `tests/jellyfin-setup.sh`) van en `kernel/tests/run.sh` y
+necesitan espacios de nombres sin privilegios. `tests/subtitle-audio.sh` y
+`tests/jellyfin-api.sh` piden en `SUBTITLES_BIN` el ejecutable de
+`jellyfin-subtitles/test-hooks` (ver cómo se compila en `.github/workflows/ci.yml`).
 
 El CI usa el Guix de `kernel/ci/channels.lock` y el nonguix de `ci/nonguix.commit`, no los
 del X260. Si `x260.scm` necesita algo más nuevo de nonguix, cambiar ese commit.
@@ -200,6 +208,45 @@ Cómo se compila, publica y actualiza: `kernel/README.md`.
   el portátil, AMD). Todo `make` de configuración lleva `LLVM=1`; sin él, el LTO desaparece
   sin avisar. Si rinde mejor o gasta menos está por medir.
 - **rtorrent con nice 19**: es un proceso de fondo.
+- **Subtítulos con dos procesos y usuarios**: Jellyfin solo deja borrar a un administrador.
+  `clean` tiene esa clave y no recibe nada de Internet; `run`, que sí sale a Internet y analiza
+  archivos de fuera, no es administrador. Ambos comparten la red del equipo: que solo hablen
+  con el Jellyfin local lo impone el programa.
+- **Subtítulos: sondeo cada 10 minutos, sin ganchos de rtorrent**: no acopla los servicios y
+  cubre lo añadido a mano. Es un bucle y no un temporizador de Shepherd, que anota dos líneas
+  en cada lanzamiento.
+- **Subtítulos: las fuentes van detrás del trait `Source`** (`subtitles/src/fetch/sources/`),
+  porque el usuario quiere poder añadir más. Cada una solo busca y descarga; lo común no
+  nombra ninguna. Cómo añadir otra: `README.md`. Sin plugins ni configuración genérica.
+- **La primera fuente es el addon de Stremio, sin cuenta**, y OpenSubtitles.com es opcional.
+  Ese addon no es una API para otros programas y puede cambiar: por eso el tope propio de 60
+  descargas al día.
+- **Lo antiguo deja parte de las descargas del día para lo nuevo** (5 en OpenSubtitles.com, 10
+  en Stremio), y «nuevo» es también lo visto
+  por primera vez: Jellyfin fecha por la creación del archivo, y una descarga lenta parecería vieja.
+- **Alineador propio y no `alass`**: su binario no se mantiene y no dice cuánto fiarse del
+  resultado. Sin confianza se conservan los tiempos originales.
+- **Los subtítulos van a los metadatos de Jellyfin**, no junto al vídeo, que es de solo lectura
+  para él. Uno borrado a mano no se repone; el perdido porque el vídeo faltó de Jellyfin, sí.
+- **Los límites de tiempo los pone el programa**, no `timeout` ni Shepherd: desde fuera solo
+  mueren el envoltorio, no el contenedor, que seguiría con el cerrojo cogido.
+- **Ganchos de prueba de los subtítulos solo con la feature de cargo `test-hooks`**: cambian
+  servidores y alineador; el binario instalado no los tiene.
+- **Registros y métricas de los subtítulos** (lista en `README.md`): `run` y `clean` escriben
+  JSON con `journal.rs`, sin marco de logging; las métricas van en `metrics.rs` y las apunta
+  `run.rs` por el nombre de la fuente, así que las fuentes no saben de ellas. Nombres de
+  métricas y sucesos son un contrato con el panel y las alertas. En Loki las únicas etiquetas
+  siguen siendo `file` y `app`, y las de las métricas son de un conjunto fijo (nunca títulos).
+  Usa `libc` solo para `getrusage`.
+- **node-exporter no lee las carpetas de `subtitles` ni de `subtitles-clean`**: analizan datos
+  de fuera, y quien los comprometiera podría publicar series `x260_*` falsas (silenciar
+  alertas) o romper la recogida. `x260-metrics.py`, como root, copia
+  solo las series válidas con su prefijo, sin seguir enlaces ni bloquearse, y con topes (64 KiB
+  y 500 series por lectura: no impide que los nombres cambien con el tiempo). No volver a añadir `--collector.textfile.directory` para ellas.
+- **Las pruebas usan fuentes simuladas**. Con Stremio real se comprobaron a mano la búsqueda,
+  la descarga y el alineado con el código de producción, con cinco títulos (2027-01-01).
+  OpenSubtitles.com no se ha probado: faltan por confirmar, entre otras cosas, los códigos de
+  idioma `ea` y `sp`.
 
 ## Deploys desde GitHub Actions
 
@@ -247,6 +294,9 @@ IP del equipo.
 - **Sistema y rtorrent**: `guix pull` en el X260 y reconfigurar. Mirar antes con
   `guix build -n` que el kernel se descargue: el X260 tardaría horas en compilarlo.
   Consultar con el usuario antes de cambiar la versión de rtorrent.
+- **Crates de `jellyfin-subtitles`**: `cd subtitles && guix shell rust rust:cargo -- cargo update`
+  (o `cargo add NOMBRE`). El paquete toma crates y hashes de `Cargo.lock`, no hay otra lista;
+  solo valen los de crates.io.
 - **mergerfs**: cambiar versión y hash en `mergerfs-package.scm`; `guix pull` no lo
   actualiza. Probar antes en una VM: descarga con un disco lleno, y quitar y poner el USB.
 - **Jellyfin**: cambiar versión y hash en `jellyfin-package.scm`. `guix pull` no lo

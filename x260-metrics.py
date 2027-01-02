@@ -2,6 +2,7 @@
 
     x260-metrics.py SALIDA --smartctl RUTA --herd RUTA
                     --nft RUTA --services a,b --pool RUTA --pool-disks /mnt/x,/mnt/y
+                    [--import PREFIJO=RUTA]...
 
 - Pausas de disco: mira /proc/diskstats cada segundo.  Las medias las ocultan.
 - Consumo (RAPL), que solo puede leer root.
@@ -11,16 +12,21 @@
 - SMART, servicios de Shepherd y discos del pool.
 - Red: tráfico por servicio y bloqueos (contadores de nftables), y conexiones
   abiertas por servicio y dispositivo.
+- Métricas de programas sin privilegios (los subtítulos), filtradas, en subtitles.prom junto
+  a SALIDA: node-exporter no lee sus carpetas, donde podrían publicar cualquier serie o
+  estropear el resto.
 """
 import argparse
 import ctypes
 import glob
 import ipaddress
 import json
+import math
 import mmap
 import os
 import pwd
 import re
+import stat
 import struct
 import subprocess
 import threading
@@ -40,6 +46,14 @@ GPU_TEMPERATURE = 0x140000 + 0x5980
 # Motores de la gráfica: vcs lee y codifica vídeo; vecs lo escala.
 ENGINES = {"vcs0": "video", "vecs0": "escalado", "rcs0": "3d", "bcs0": "copia"}
 PORTS = {22: "ssh", 80: "web", 443: "web", 8096: "jellyfin"}
+# Topes de un archivo importado.
+IMPORT_BYTES = 64 * 1024
+IMPORT_SERIES = 500
+NAME = r"[a-zA-Z_][a-zA-Z0-9_]*"
+SAMPLE = re.compile(rf"({NAME})(?:\{{([^{{}}]*)\}})? "
+                    r"(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)", re.ASCII)
+TYPE = re.compile(rf"# TYPE ({NAME}) (counter|gauge)", re.ASCII)
+LABEL = re.compile(r'(state|source|result|kind|process)="[a-z0-9_.-]{1,64}"')
 
 
 def read(path):
@@ -307,6 +321,101 @@ def write(path, text):
     os.rename(path + ".new", path)
 
 
+def read_untrusted(path):
+    """El contenido de un archivo que controla otro usuario, o ValueError u OSError.  No
+    sigue enlaces, ni en el archivo ni en su carpeta, ni se queda esperando en una FIFO."""
+    folder, name = os.path.split(path)
+    directory = os.open(folder or ".", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    finally:
+        os.close(directory)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("no es un archivo normal")
+        with open(fd, "rb", closefd=False) as f:
+            data = f.read(IMPORT_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(data) > IMPORT_BYTES:
+        raise ValueError("demasiado grande")
+    return data
+
+
+def parse_import(data, accepts):
+    """(tipos, series, líneas descartadas) de las métricas cuyo nombre vale."""
+    types, series, dropped = {}, {}, 0
+    for raw in data.split(b"\n"):
+        line = raw.decode("ascii", "replace")
+        kind, sample = TYPE.fullmatch(line), SAMPLE.fullmatch(line)
+        if kind and accepts(kind[1]):
+            types.setdefault(kind[1], kind[2])
+            continue
+        if sample and accepts(sample[1]) and math.isfinite(float(sample[3])):
+            labels = sample[2].split(",") if sample[2] else []
+            names = {label.split("=")[0] for label in labels}
+            if len(names) == len(labels) and all(map(LABEL.fullmatch, labels)):
+                series.setdefault((sample[1], tuple(sorted(labels))), sample[3])
+                continue
+        # Lo vacío y los comentarios (HELP, que no se copia) no cuentan.
+        if line and (not line.startswith("#") or line.startswith("# TYPE ")):
+            dropped += 1
+    if len(series) > IMPORT_SERIES:
+        raise ValueError("demasiadas series")
+    return types, series, dropped
+
+
+class Imports:
+    """Copia a `destination` las métricas válidas de archivos que no son de fiar.  Cada uno
+    solo puede publicar las de su prefijo; si dos encajan, manda el más largo."""
+
+    def __init__(self, specs, destination):
+        self.sources = [tuple(spec.split("=", 1)) for spec in specs]
+        self.destination, self.warned = destination, set()
+
+    def warn(self, path, problem):
+        """Avisa una vez, hasta que el problema desaparezca.  Sin copiar contenido."""
+        if problem is None:
+            self.warned.discard(path)
+        elif path not in self.warned:
+            self.warned.add(path)
+            print(f"{path}: {problem}", flush=True)
+
+    def read(self, prefix, path):
+        def accepts(name):
+            fitting = [p for p, _ in self.sources if name.startswith(p)]
+            return bool(fitting) and max(fitting, key=len) == prefix
+
+        try:
+            types, series, dropped = parse_import(read_untrusted(path), accepts)
+        except FileNotFoundError:
+            self.warn(path, None)
+            return []
+        except Exception as error:
+            reason = getattr(error, "strerror", None) or str(error)
+            self.warn(path, f"no se importa: {reason}")
+            return []
+        self.warn(path, f"se descartan {dropped} líneas no válidas" if dropped else None)
+        lines, previous = [], None
+        for (name, labels), value in sorted(series.items()):
+            if name != previous and name in types:
+                lines.append(f"# TYPE {name} {types[name]}")
+            previous = name
+            text = "{" + ",".join(labels) + "}" if labels else ""
+            lines.append(f"{name}{text} {value}")
+        return lines
+
+    def collect(self):
+        """Una recogida.  No falla."""
+        lines = [line for source in self.sources for line in self.read(*source)]
+        try:
+            write(self.destination, "".join(line + "\n" for line in lines))
+        except OSError as error:
+            self.warn(self.destination, f"no se puede escribir: {error.strerror}")
+        else:
+            self.warn(self.destination, None)
+
+
 def run(*command, timeout=60):
     # smartctl usa su código de salida para avisos; lo que importa es el texto.
     try:
@@ -333,6 +442,7 @@ def main():
     p.add_argument("output")
     for name in ("smartctl", "herd", "nft", "services", "pool", "pool-disks"):
         p.add_argument("--" + name, required=True)
+    p.add_argument("--import", dest="imports", action="append", default=[])
     a = p.parse_args()
     gpu, gpu_failed = Gpu(), False
     stalls, energy, slow = Stalls(), Energy(), {"smart": [], "services": [], "network": []}
@@ -372,6 +482,9 @@ def main():
     every(SMART_EVERY, smart)
     every(WRITE_EVERY, network)
     every(SERVICES_EVERY, services)
+    # En su hilo, para que nada de lo que lee retrase lo propio.
+    every(WRITE_EVERY, Imports(
+        a.imports, os.path.join(os.path.dirname(a.output), "subtitles.prom")).collect)
     last, written = time.monotonic(), 0
     while True:
         now = time.monotonic()

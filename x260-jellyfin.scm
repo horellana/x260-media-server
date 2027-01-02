@@ -42,15 +42,17 @@
     ("Anime" "mixed" "torrents/completed/anime")))
 
 ;; jellyfin-setup ESTADO POOL ORDEN...: deja Jellyfin configurado y ejecuta ORDEN.
-;; Impone la conversión por hardware y crea las bibliotecas que falten; las que ya
-;; existen no se tocan, para respetar lo que se cambie desde la web.
+;; Impone la conversión por hardware y crea las bibliotecas que falten.  De las que ya
+;; existen, incluidas las creadas desde la web, solo impone que los subtítulos no se guarden
+;; junto al vídeo: es lo que Jellyfin hace por defecto y los vídeos son de solo lectura para
+;; él.  Lo demás no se toca, para respetar lo que se cambie desde la web.
 (define jellyfin-setup
   (program-file
    "jellyfin-setup"
    (with-imported-modules '((guix build utils))
      #~(begin
          (use-modules (guix build utils) (ice-9 match) (ice-9 regex)
-                      (ice-9 textual-ports) (sxml simple))
+                      (ice-9 ftw) (ice-9 textual-ports) (sxml simple))
          (setlocale LC_ALL "C.UTF-8")
          (fluid-set! %default-port-encoding "UTF-8")
          (umask #o077)
@@ -88,6 +90,9 @@
            '((EnableHwAcceleration "true")
              (EnableHwEncoding "true")
              (EnableKeyFrameOnlyExtraction "true")))
+
+         (define %library-options
+           '((SaveSubtitlesWithMedia "false")))
 
          ;; Impone SETTINGS en FILE, dentro del elemento SECTION.  Si FILE no existe, lo
          ;; crea con ROOT; Jellyfin completa el resto con sus valores.
@@ -141,11 +146,30 @@
                     (save-xml (string-append new "/options.xml")
                               `(LibraryOptions
                                 (EnableRealtimeMonitor "true")
+                                ,@%library-options
                                 (PathInfos
                                  ,@(map (lambda (path)
                                           `(MediaPathInfo (Path ,path)))
                                         paths))))
                     (rename-file new dir)))))))
+
+         (define (report key args)
+           (format (current-error-port) "jellyfin-setup: ~s ~s~%" key args))
+
+         ;; Una biblioteca rota no impide corregir las demás.  Sin options.xml no se
+         ;; inventa uno: la carpeta puede no ser una biblioteca completa, y si Jellyfin lo
+         ;; crea, se corrige en el siguiente arranque.
+         (define (configure-libraries root)
+           (for-each
+            (lambda (name)
+              (let ((file (string-append root "/" name "/options.xml")))
+                (catch #t
+                  (lambda ()
+                    (when (file-exists? file)
+                      (configure file 'LibraryOptions 'LibraryOptions
+                                 %library-options)))
+                  (lambda (key . args) (report key args)))))
+            (scandir root (lambda (name) (not (member name '("." "..")))))))
 
          (match (command-line)
            ((_ state pool program arguments ...)
@@ -161,8 +185,8 @@
                              'ServerConfiguration 'TrickplayOptions %trickplay)
                   (for-each (lambda (library) (create-library root pool library))
                             '#$%jellyfin-libraries))
-                (lambda (key . args)
-                  (format (current-error-port) "jellyfin-setup: ~s ~s~%" key args)))
+                (lambda (key . args) (report key args)))
+              (configure-libraries root)
               (umask #o077)
               (apply execl program program arguments))))))))
 
