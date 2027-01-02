@@ -186,7 +186,9 @@
     (documentation "Recibe de GitHub los trabajos del repositorio x260-deploy.")
     (provision '(github-runner))
     ;; nftables: sin sus reglas, el runner entraría a la red de casa.
-    (requirement '(user-processes networking nftables github-deploy))
+    ;; Sin github-deploy: Shepherd, al reiniciarlo, pararía también el runner y cortaría
+    ;; el trabajo que está esperando la respuesta del deploy.
+    (requirement '(user-processes networking nftables))
     (respawn-delay 30)
     (start #~(let ((launch
                     (make-forkexec-constructor

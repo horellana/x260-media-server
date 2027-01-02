@@ -67,6 +67,15 @@ privado, al añadir un runner, y caduca en una hora:
 
     ssh -t x260 'sudo github-runner-register && sudo herd start github-runner'
 
+También una sola vez: en el *Panel de control* de Jellyfin, *Claves de API*, crear una
+llamada `deploy` y guardarla, solo para root, con la orden de abajo (pegarla y pulsar
+Intro; no se ve nada ni queda en el historial):
+
+    ssh -t x260 'sudo sh -c "umask 077; stty -echo; head -n 1 > /var/lib/github-deploy/jellyfin-key; stty echo"'
+
+Sin la clave solo se rechazan los deploys que reiniciarían Jellyfin. Da control total sobre
+Jellyfin: para revocarla, borrarla en ese panel, crear otra y repetir la orden.
+
 Se rechaza, sin cambiar el sistema:
 
 - otro deploy en marcha;
@@ -75,7 +84,10 @@ Se rechaza, sin cambiar el sistema:
   pendiente o fallido (también los workflows programados). Si faltan, lanzar `ci` a mano en
   *Actions* de este repositorio;
 - un kernel o un paquete propio que habría que compilar, o una configuración que no compila;
-- que el SSH no responda ya antes de empezar, o que falle la red al consultar GitHub.
+- que el SSH no responda ya antes de empezar, o que falle la red al consultar GitHub;
+- que haya que reiniciar Jellyfin y alguien esté viendo algo, aunque esté en pausa, o no se
+  pueda comprobar. Si es Jellyfin lo que falla y hay que arreglarlo con el deploy, pararlo
+  antes: `ssh -t x260 'sudo herd stop jellyfin'`.
 
 Vuelve solo a la configuración anterior si falla el `reconfigure` o el reinicio de un
 servicio, si algo que estaba en marcha deja de estarlo, o si dejan de responder SSH,
@@ -84,10 +96,13 @@ no respondían, no se exigen: solo avisa.
 La respuesta termina en `RESULT ok` o `RESULT failed: motivo`, y todo queda en
 `/var/log/github-deploy.log`.
 
-Solo reinicia, si cambiaron y estaban en marcha, `grafana`, `loki`, `vector`,
-`victoria-metrics`, `x260-metrics`, `prometheus-node-exporter`, `nginx` y `mcron`.
-El resto (Jellyfin, rtorrent, SSH, red, firewall…) queda listado en la respuesta
-para reiniciarlo a mano, igual que el equipo si hay un kernel nuevo.
+Reinicia todos los servicios en marcha que hayan cambiado, y los que dependen de ellos; si
+entran rtorrent y Flood, se cortan unos segundos. Nunca reinicia SSH, la red, el firewall,
+los discos, `guix-daemon`, el runner ni otras piezas básicas del sistema, ni nada que
+arrastre a una de ellas: la respuesta pide reiniciar el equipo, y suele repetirlo en los
+deploys siguientes hasta que se haga. También avisa si hay un kernel nuevo. El propio
+`github-deploy` se reinicia al final; si eso falla, no hay vuelta atrás y la respuesta dice
+qué ejecutar.
 
 **No reiniciar el X260 durante un deploy.** Si se corta la luz, el siguiente deploy parte de
 la última configuración buena; conviene lanzarlo en cuanto se pueda.

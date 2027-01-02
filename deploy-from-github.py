@@ -35,10 +35,14 @@ REQUEST_LIMIT = 64  # bytes; una petición válida ocupa como mucho 41
 GIT_TIMEOUT = 300
 HERD_TIMEOUT = 300
 GUIX_TIMEOUT = 2 * 3600
-# Se reinician solos.  Reiniciar cualquier otro podría cortar el SSH, la red, una
-# reproducción o el propio deploy: esos se dejan para hacerlo a mano.
-RESTARTABLE = {"grafana", "loki", "vector", "victoria-metrics", "x260-metrics",
-               "prometheus-node-exporter", "nginx", "mcron"}
+# Nunca se reinician: cortaría el SSH, la red, los discos, el runner o lo que hace falta
+# para la vuelta atrás (guix-daemon).  Sus cambios esperan a que se reinicie el equipo.
+PROTECTED = {
+    "root", "user-processes", "ssh-daemon", "NetworkManager", "wpa-supplicant",
+    "loopback", "nftables", "github-runner", "pool", "pool-disks", "udev", "dbus-system",
+    "system-log", "root-file-system", "file-systems", "user-file-systems", "timer",
+    "transient", "virtual-terminal", "guix-daemon"}
+PROTECTED_PREFIXES = ("file-system-", "swap-", "term-", "console-font-")
 MAX_CHECK_PAGES = 20
 IOPRIO_SET = 251  # número de la llamada al sistema en x86_64
 IOPRIO_IDLE = 3 << 13
@@ -66,6 +70,7 @@ class Settings:
                        "/commits/{commit}/check-runs")
     ssh_address: tuple = ("127.0.0.1", 22)
     jellyfin_url: str = "http://127.0.0.1:8096/System/Info/Public"
+    jellyfin_sessions_url: str = "http://127.0.0.1:8096/Sessions"
     grafana_url: str = "http://127.0.0.1:3001/api/health"
     request_timeout: float = 10  # para la línea entera, no por lectura
     client_timeout: float = 5  # por cada envío al cliente
@@ -282,6 +287,17 @@ def parse_running_services(text):
     return running
 
 
+def service_definition(file):
+    """(nombres que ofrece, requisitos) de un archivo de servicio de Shepherd."""
+    text = Path(file).read_text()
+    found = [re.search(pattern + r" \(quote \(([^()]*)\)", text)
+             for pattern in (r"(?:\bservice|#:provision)", r"#:requirement")]
+    # Sin los requisitos se podría reiniciar algo de lo que depende un protegido.
+    if not (all(found) and found[0][1].split()):
+        raise DeployError(f"no se entiende el servicio {file}")
+    return found[0][1].split(), found[1][1].split()
+
+
 def system_services(system):
     """{nombre: archivo} de los servicios de Shepherd de un sistema de Guix."""
     try:
@@ -291,16 +307,8 @@ def system_services(system):
             raise DeployError(f"{system}/boot no dice dónde está shepherd.conf")
         files = re.findall(r'"([^"]*-shepherd-[^"/]*\.scm)"',
                            Path(configuration[1]).read_text())
-        services = {}
-        for file in files:
-            # El archivo se llama como todos los nombres del servicio juntos, que
-            # también llevan guiones: el primero, que es el que usa herd, se lee dentro.
-            stem = re.search(r"-shepherd-([^/]*)\.scm$", file)[1]
-            names = re.findall(r"(?:service|#:provision) \(quote \(([^\s()]+)",
-                               Path(file).read_text())
-            name = next((n for n in names
-                         if f"{stem}-".startswith(n.replace("/", "-") + "-")), stem)
-            services[name] = file
+        # El primer nombre es el que usa herd.
+        services = {service_definition(file)[0][0]: file for file in files}
     except OSError as error:
         raise DeployError(f"no se pudieron leer los servicios de {system}: {error}") \
             from error
@@ -309,11 +317,46 @@ def system_services(system):
     return services
 
 
-def changed_services(old, new):
-    """(los que se reinician, los que quedan para hacerlo a mano)."""
-    changed = sorted(name for name in old.keys() & new.keys() if old[name] != new[name])
-    return ([n for n in changed if n in RESTARTABLE],
-            [n for n in changed if n not in RESTARTABLE])
+def plan_restarts(old_systems, new, running, booted=None):
+    """(a reiniciar, los que esperan a reiniciar el equipo, todo lo que caería).
+
+    Los sistemas son como los da system_services.  booted es el arrancado: de él pueden
+    quedar procesos y cambios sin aplicar.
+    """
+    extra = [booted] if booted else []
+    # Los procesos en marcha pueden tener los requisitos de cualquiera de ellos.
+    provides, requires = {}, {}
+    for services in (*old_systems, new, *extra):
+        for name, file in services.items():
+            provisions, requirements = service_definition(file)
+            provides.setdefault(name, set()).update(provisions)
+            requires.setdefault(name, set()).update(requirements)
+
+    def falling_with(name):
+        """`herd restart` para también todo lo que depende de él."""
+        found, pending = {name}, [name]
+        while pending:
+            names = provides[pending.pop()]
+            more = {other for other in running - found
+                    if requires.get(other, set()) & names}
+            found |= more
+            pending += more
+        return found
+
+    def changed(systems):
+        return {name for old in systems for name in running & old.keys() & new.keys()
+                if old[name] != new[name]}
+
+    restart, reboot, stopped = set(), set(), set()
+    recent = changed(old_systems)
+    for name in recent | changed(extra):
+        affected = falling_with(name)
+        if any(n in PROTECTED or n.startswith(PROTECTED_PREFIXES) for n in affected):
+            reboot.add(name)
+        elif name in recent:
+            restart.add(name)
+            stopped |= affected
+    return restart, reboot, stopped
 
 
 def ssh_greets(address, timeout):
@@ -409,6 +452,7 @@ class Deploy:
         self.marker = settings.state / "in-progress.json"
         self.deployed = settings.state / "deployed-commit"
         self.repository = settings.state / "repository"
+        self.fallen = set()  # lo que paran los reinicios de este deploy
 
     def guix(self, *arguments):
         output = self.run(self.settings.guix, *arguments, timeout=GUIX_TIMEOUT)
@@ -453,9 +497,10 @@ class Deploy:
                 raise DeployError("guix compilaría en el X260: " + ", ".join(missing))
         # Antes de tocar nada: un error en la configuración no pide vuelta atrás.
         self.reply.say("compilando el sistema")
-        self.guix("system", "build", f"{self.new}/x260.scm")
+        output = self.guix("system", "build", f"{self.new}/x260.scm")
 
-        self.install(commit, marker)
+        # La última línea es el sistema compilado; antes puede haber avisos.
+        self.install(commit, marker, output.strip().rpartition("\n")[2])
 
     def be_nice(self):
         # Quien compila es guix-daemon, no este proceso.
@@ -510,13 +555,14 @@ class Deploy:
             tar.extractall(self.new, filter="data")
         archive.unlink()
 
-    def install(self, commit, marker):
+    def install(self, commit, marker, built):
         """Cambia la configuración, reconfigura y verifica; si falla, vuelve atrás."""
         if not ssh_greets(self.settings.ssh_address, self.settings.network_timeout):
             raise DeployError("el SSH local no responde: no se toca el sistema")
         current = os.path.realpath(self.settings.current_system)
         webs = {"jellyfin": self.settings.jellyfin_url,
                 "grafana": self.settings.grafana_url}
+        now_running = parse_running_services(self.herd("status"))
         if marker:
             # El estado de ahora es el de un deploy a medias: vale el de antes de él.
             previous_system = marker["previous_system"]
@@ -524,7 +570,7 @@ class Deploy:
             healthy = marker["healthy"]
         else:
             previous_system = current
-            running = parse_running_services(self.herd("status"))
+            running = now_running
             healthy = [name for name, url in webs.items()
                        if web_answers(url, self.settings.network_timeout)]
         for name in webs:
@@ -535,6 +581,17 @@ class Deploy:
         # ni lo nuevo, y también hay que reiniciarlo.
         compare_with = [old_services, system_services(current)]
         webs = {name: url for name, url in webs.items() if name in healthy}
+        try:
+            booted = system_services(self.settings.booted_system)
+        except DeployError as error:
+            self.reply.say(f"aviso: no se mira el sistema arrancado: {error}")
+            booted = None
+        # Tras una muerte puede haber en marcha algo que antes no lo estaba: un reinicio
+        # también lo pararía.
+        alive = running | now_running
+        stopped = plan_restarts(compare_with, system_services(built), alive, booted)[2]
+        if "jellyfin" in stopped:
+            self.check_playback()
 
         self.sync_new_tree()
         if marker and self.previous.exists():
@@ -554,15 +611,15 @@ class Deploy:
             self.reply.say("reconfigurando")
             self.reconfigure()
             new_services = system_services(self.settings.current_system)
-            by_hand = set()
-            for services in compare_with:
-                allowed, others = changed_services(services, new_services)
-                restart.update(running.intersection(allowed))
-                by_hand.update(others)
+            restart, reboot, self.fallen = plan_restarts(
+                compare_with, new_services, alive, booted)
+            # El propio deploy, al final: antes hay que comprobar y registrar.
+            itself = restart & {"github-deploy"}
+            restart -= itself
             self.restart(restart)
             self.check_health(running & new_services.keys(), webs)
         except Exception as error:
-            self.roll_back(error, old_services, running, webs, restart)
+            self.roll_back(error, old_services, running, webs, restart, alive, booted)
 
         # Primero la marca: si sobreviviera a un sistema ya verificado, el siguiente
         # deploy volvería a la carpeta anterior a este.
@@ -572,13 +629,59 @@ class Deploy:
         except OSError as error:
             raise DeployError("el sistema nuevo está instalado y comprobado, pero no se "
                               f"pudo registrar: {error}") from error
-        if by_hand:
-            self.reply.say("pendientes de reiniciar a mano: " + ", ".join(sorted(by_hand)))
+        if reboot:
+            self.reply.say("aviso: hace falta reiniciar el equipo para aplicar: "
+                           + ", ".join(sorted(reboot)))
         installed, booted = (os.path.realpath(system / "kernel") for system in
                              (self.settings.current_system, self.settings.booted_system))
         if installed != booted:
             self.reply.say("aviso: el kernel instalado no es el que está en marcha: "
                            "hace falta reiniciar")
+        if itself:
+            self.restart_itself()
+
+    def check_playback(self):
+        """Reiniciar Jellyfin corta lo que se esté viendo: ante la duda, no se sigue."""
+        path = self.settings.state / "jellyfin-key"
+        try:
+            key = path.read_bytes().decode(errors="replace").rstrip("\n")
+        except OSError as error:
+            raise DeployError(f"no se puede leer la clave de Jellyfin: {error}") from error
+        # Comprobada aquí: un error de HTTP con una clave rara podría mostrarla.
+        if not re.fullmatch(r"[A-Za-z0-9]+", key):
+            raise DeployError(f"{path} no contiene una clave de Jellyfin")
+        request = urllib.request.Request(
+            self.settings.jellyfin_sessions_url,
+            headers={"Authorization": f'MediaBrowser Token="{key}"'})
+        unknown = "no se puede saber si alguien está viendo algo en Jellyfin"
+        try:
+            with HTTP.open(request, timeout=self.settings.network_timeout) as response:
+                sessions = json.load(response)
+        except HTTP_ERRORS as error:
+            # Conexión rechazada: está apagado y nadie puede estar viendo nada.
+            if isinstance(getattr(error, "reason", None), ConnectionRefusedError):
+                return
+            raise DeployError(f"{unknown}: {error}") from error
+        if not (isinstance(sessions, list)
+                and all(isinstance(session, dict) for session in sessions)):
+            raise DeployError(f"{unknown}: respondió algo inesperado")
+        # También en pausa.  Sin nombres ni títulos: la respuesta llega a GitHub.
+        if any(session.get("NowPlayingItem") is not None for session in sessions):
+            raise DeployError("alguien está viendo algo en Jellyfin y este deploy lo "
+                              "reiniciaría: repetirlo más tarde")
+
+    def restart_itself(self):
+        """Ya sin vuelta atrás: lo instalado está comprobado y registrado."""
+        try:
+            self.restart({"github-deploy"})
+            # Shepherd dice que fue bien aunque el servicio no arranque.
+            if "github-deploy" not in parse_running_services(self.herd("status")):
+                raise DeployError("no quedó en marcha")
+        except DeployError as error:
+            raise DeployError(
+                "el sistema nuevo está instalado y comprobado, pero no se pudo reiniciar "
+                f"github-deploy: ejecutar «sudo herd restart github-deploy»\n{error}") \
+                from error
 
     def sync_new_tree(self):
         sync_tree(self.new)
@@ -613,9 +716,20 @@ class Deploy:
         # equipo): que acaben no es un servicio caído.
         services = services - self.settings.run_once
         deadline = self.now() + self.settings.health_timeout
-        good_since = None
+        good_since = last = None
         while True:
             problem = self.health_problem(services, webs)
+            if problem is None:
+                try:
+                    pids = self.main_pids(services & self.fallen)
+                except DeployError as error:
+                    problem = str(error)
+                else:
+                    # El que muere y Shepherd relanza sin parar casi siempre parece en marcha.
+                    changed = [n for n in pids if last and n in last and pids[n] != last[n]]
+                    if changed:
+                        problem = "servicios que no paran de morir: " + ", ".join(changed)
+                    last = pids
             if problem is None:
                 if good_since is None:
                     good_since = self.now()
@@ -627,6 +741,14 @@ class Deploy:
                 if self.now() >= deadline:
                     raise DeployError(problem)
             self.sleep(self.settings.health_interval)
+
+    def main_pids(self, names):
+        """{servicio: proceso}; None en los que no tienen, como los temporizadores."""
+        found = {}
+        for name in sorted(names):
+            match = re.search(r"Main PID: (\d+)", self.herd("status", name))
+            found[name] = match and match[1]
+        return found
 
     def health_problem(self, services, webs):
         timeout = self.settings.network_timeout
@@ -643,7 +765,8 @@ class Deploy:
                 return f"{name} no responde"
         return None
 
-    def roll_back(self, error, old_services, running, webs, restarted):
+    def roll_back(self, error, old_services, running, webs, restarted, alive,
+                  booted):
         """Instala la copia buena.  Siempre termina en DeployError.
 
         «guix system roll-back» no sirve: solo tiene efecto al reiniciar.
@@ -655,8 +778,11 @@ class Deploy:
             # Lo que la configuración fallida llegó a cambiar.
             try:
                 current = system_services(self.settings.current_system)
-                restart.update(running.intersection(
-                    changed_services(old_services, current)[0]))
+                again, _, fallen = plan_restarts([old_services], current, alive, booted)
+                restart |= again
+                self.fallen |= fallen
+                # El que está en marcha aún es el de antes.
+                restart.discard("github-deploy")
             except DeployError as unreadable:
                 self.reply.say(str(unreadable))
             if self.previous.exists():

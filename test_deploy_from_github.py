@@ -9,6 +9,7 @@ import contextlib
 import fcntl
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 import pathlib
@@ -193,16 +194,28 @@ def store_file(store, name, text):
     return path
 
 
-def fake_system(store, services, kernel="7.3.11"):
-    """services: {(nombre, alias...): versión}.  Imita boot -> shepherd.conf -> servicios."""
+DEFAULT_REQUIRES = ("user-processes",)
+# Los que se escriben con la otra forma en que Guix declara los nombres.
+PROVISION_FORM = {"mcron", "a"}
+
+
+def fake_system(store, services, kernel="7.3.11", requires=None):
+    """services: {(nombre, alias...): versión}.  Imita boot -> shepherd.conf -> servicios.
+
+    requires: {nombre: (requisitos...)}.
+    """
     files = []
     for provisions, number in services.items():
+        head = ("(make <service> #:provision" if provisions[0] in PROVISION_FORM
+                else "(apply service" if provisions[0].startswith("swap-")  # así, el swap
+                else "(service")
+        needed = " ".join((requires or {}).get(provisions[0], DEFAULT_REQUIRES))
         files.append(store_file(
-            store, f"shepherd-{'-'.join(provisions)}.scm",
+            store, f"shepherd-{'-'.join(provisions).replace('/', '-')}.scm",
             "(begin (use-modules (srfi srfi-1)) "
-            f"(service (quote ({' '.join(provisions)})) "
+            f"{head} (quote ({' '.join(provisions)})) "
             "#:documentation (quote \"[No documentation.]\") "
-            "#:requirement (quote (user-processes)) #:respawn? (quote #t) "
+            f"#:requirement (quote ({needed})) #:respawn? (quote #t) "
             f"#:start (make-forkexec-constructor (list \"/bin/x\" \"{number}\"))))\n"))
     quoted = " ".join(f'"{f}"' for f in files)
     conf = store_file(
@@ -214,10 +227,11 @@ def fake_system(store, services, kernel="7.3.11"):
     write(system / "boot",
           '(begin (primitive-load "/gnu/store/x-activate.scm") '
           f'(execl "/x/bin/shepherd" "shepherd" "--config" "{conf}"))\n')
-    (system / "shepherd.conf").symlink_to(conf)
     profile = store / f"{kernel}-linux-profile"
     write(profile / "bzImage", kernel)
-    (system / "kernel").symlink_to(profile)
+    if not (system / "kernel").is_symlink():  # un sistema igual ya está hecho
+        (system / "shepherd.conf").symlink_to(conf)
+        (system / "kernel").symlink_to(profile)
     return system
 
 
@@ -226,6 +240,27 @@ def services(grafana=1, ssh=1, extra=None, without=()):
              ("ssh-daemon", "ssh", "sshd"): ssh, ("rtorrent",): 1, ("log-rotation",): 1}
     table.update(extra or {})
     return {k: v for k, v in table.items() if k[0] not in without}
+
+
+ALIASES = {"ssh-daemon": ("ssh-daemon", "ssh", "sshd"),
+           "NetworkManager": ("NetworkManager", "networking")}
+
+
+def units(versions):
+    """{nombre: versión} con los alias que tiene cada uno en el equipo."""
+    return {ALIASES.get(name, (name,)): number for name, number in versions.items()}
+
+
+def every_service(number, *names):
+    return units(dict.fromkeys(names, number))
+
+
+# Escritos aquí y no importados: si el programa olvida uno, la prueba no lo olvida.
+PROTECTED = ("root", "user-processes", "ssh-daemon", "NetworkManager", "wpa-supplicant",
+             "loopback", "nftables", "github-runner", "pool", "pool-disks", "udev",
+             "dbus-system", "system-log", "root-file-system", "file-systems",
+             "user-file-systems", "timer", "transient", "virtual-terminal", "guix-daemon")
+PROTECTED_PREFIXES = ("file-system-", "swap-", "term-", "console-font-")
 
 
 # --- servidores locales ------------------------------------------------------
@@ -260,6 +295,28 @@ class HealthHandler(BaseHTTPRequestHandler):
             self.close_connection = True
         else:
             self.reply(self.server.status, b'{"ok": true}')
+
+
+class JellyfinHandler(HealthHandler):
+    """La web pública, como las demás, y /Sessions con su propia respuesta."""
+
+    def do_GET(self):
+        server = self.server
+        if self.path != "/Sessions":
+            return super().do_GET()
+        server.session_requests.append((self.path, self.headers.get("Authorization")))
+        if server.sessions_status in ("drop", "silent"):
+            if server.sessions_status == "silent":
+                server.release.wait(5)
+            self.close_connection = True
+        else:
+            self.reply(server.sessions_status, server.sessions)
+
+
+def playing(paused=False):
+    return json.dumps([{"UserName": "UsuarioSecreto",
+                        "NowPlayingItem": {"Name": "TituloSecreto"},
+                        "PlayState": {"IsPaused": paused}}]).encode()
 
 
 class ChecksHandler(HealthHandler):
@@ -366,6 +423,11 @@ class World:
         self.timers = {"log-rotation"}
         self.down = set()
         self.calls, self.events, self.reconfigured, self.restarted = [], [], [], []
+        self.stopped = []  # todo lo que cayó, con los que dependen de lo pedido
+        self.started = {}  # requisitos con que arrancó cada proceso en marcha
+        self.fails_to_start = set()
+        self.pids, self.next_pid = {}, itertools.count(5000)
+        self.respawning = lambda name: False  # muere y Shepherd lo relanza sin parar
         self.unexpected = []
         self.hook = lambda kind, argument: None
         self.dry_run_output = DOWNLOAD
@@ -374,7 +436,11 @@ class World:
 
         self.checks = self.server(case, WebServer(ChecksHandler))
         self.checks.runs, self.checks.total, self.checks.body = list(GREEN), None, None
-        self.jellyfin = self.server(case, WebServer(HealthHandler))
+        self.jellyfin = self.server(case, WebServer(JellyfinHandler))
+        self.jellyfin.sessions_status, self.jellyfin.sessions = 200, b"[]"
+        self.jellyfin.session_requests = []
+        self.key = "C1aveDeJellyfin9f3a"
+        write(self.state / "jellyfin-key", self.key + "\n", 0o600)
         self.grafana = self.server(case, WebServer(HealthHandler))
         self.ssh = self.server(case, SshServer())
 
@@ -390,6 +456,8 @@ class World:
             grafana_url=f"http://127.0.0.1:{self.grafana.server_port}/api/health",
             request_timeout=1, client_timeout=0.2, network_timeout=2,
             health_timeout=30, health_interval=5)
+        self.settings.jellyfin_sessions_url = (
+            f"http://127.0.0.1:{self.jellyfin.server_port}/Sessions")
         # Igual al límite a propósito: un deploy sano no debe fallar por eso.
         self.settings.health_settle = 30
 
@@ -406,8 +474,42 @@ class World:
         case.addCleanup(stop)
         return server
 
-    def add_system(self, number, table, kernel="7.3.11"):
-        self.systems[version(number)] = fake_system(self.store, table, kernel), table
+    def add_system(self, number, table, kernel="7.3.11", requires=None):
+        system = fake_system(self.store, table, kernel, requires)
+        self.systems[version(number)] = system, table, requires or {}
+
+    def start_with(self, table, requires=None):
+        """El equipo arrancado con este sistema como versión 1."""
+        self.add_system(1, table, requires=requires)
+        for link in (self.current_system, self.booted_system):
+            link.unlink()
+            link.symlink_to(self.systems[version(1)][0])
+        self.running = {p[0] for p in table} | {"root"}
+
+    def installed(self):
+        current = os.path.realpath(self.current_system)
+        return next(s for s in self.systems.values() if os.path.realpath(s[0]) == current)
+
+    def requirements(self, name):
+        return self.installed()[2].get(name, DEFAULT_REQUIRES)
+
+    def restart(self, asked):
+        """Como `herd restart`: caen también los que dependen de él, y vuelven todos."""
+        names = {p[0]: p for _, table, _ in self.systems.values() for p in table}
+        down = {asked} & self.running
+        while down:
+            provided = {alias for n in down for alias in names.get(n, (n,))}
+            more = {n for n in self.running - down
+                    if provided & set(self.started.get(n, self.requirements(n)))}
+            if not more:
+                break
+            down |= more
+        self.stopped += sorted(down)
+        for name in down | {asked}:
+            self.started[name] = self.requirements(name)
+            self.pids[name] = next(self.next_pid)
+        self.running |= down | {asked}
+        self.running -= self.fails_to_start & (down | {asked})
 
     def activate(self, content):
         """Lo que hace reconfigure: cambia de sistema, quita y añade servicios."""
@@ -415,20 +517,38 @@ class World:
             return {p[0] for p in system[1]}
 
         new = self.systems[content]
-        current = os.path.realpath(self.current_system)
-        old = next(s for s in self.systems.values() if os.path.realpath(s[0]) == current)
+        old = self.installed()
+        for name in self.running:  # siguen con lo que tenían hasta que se reinicien
+            self.started.setdefault(name, self.requirements(name))
+        for name in names(new) - names(old):
+            self.started[name] = new[2].get(name, DEFAULT_REQUIRES)
         self.running = (self.running & names(new)) | (names(new) - names(old)) | {"root"}
         self.current_system.unlink()
         self.current_system.symlink_to(new[0])
 
     def status(self):
         up = self.running - self.down
-        known = {p[0] for _, table in self.systems.values() for p in table}
+        known = {p[0] for _, table, _ in self.systems.values() for p in table}
         lines = ["Started:", *(f" + {n}" for n in sorted(up - self.timers)),
                  "Running timers:", *(f" + {n}" for n in sorted(up & self.timers)),
                  "Stopped:", *(f" - {n}" for n in sorted(known - up)),
                  "One-shot:", " * user-homes", "Failed to start:", " - broken-one-shot"]
         return "\n".join(lines) + "\n"
+
+    def status_of(self, name):
+        """`herd status NOMBRE`.  Los temporizadores y los de socket no tienen PID."""
+        if name not in self.running - self.down:
+            return f"● Status of {name}:\n  It is stopped since 01:49:33 AM.\n"
+        if self.respawning(name) or name not in self.pids:
+            self.pids[name] = next(self.next_pid)
+        pid = ("" if name in self.timers | {"github-deploy"}
+               else f"  Main PID: {self.pids[name]}\n")
+        needs = " ".join(self.started.get(name, self.requirements(name)))
+        return (f"● Status of {name}:\n"
+                "  It is running since 01:49:33 AM (2 seconds ago).\n" + pid +
+                "  Command: /gnu/store/x/bin/x\n  It is enabled.\n"
+                f"  Provides: {name}\n  Requires: {needs}\n  Will be respawned.\n"
+                "  Last respawned on 01:49:33 AM (2 seconds ago).\n")
 
     def run(self, *command, timeout):
         command = tuple(str(part) for part in command)
@@ -448,7 +568,9 @@ class World:
             return self.hook("packages", content) or self.dry_run_output
         if command == (GUIX, "system", "build", new + "/x260.scm"):
             content = (self.new / "x260.scm").read_text()
-            return self.hook("build", content) or "/gnu/store/x-system\n"
+            return self.hook("build", content) or (
+                "guix system: warning: aviso de relleno\nhint: otro\n"
+                f"{self.systems[content][0]}\n")
         if command == (GUIX, "system", "reconfigure", str(self.configuration / "x260.scm")):
             content = (self.configuration / "x260.scm").read_text()
             self.reconfigured.append(content)
@@ -457,10 +579,12 @@ class World:
             return output or "reconfigurado\n"
         if command == (HERD, "status"):
             return self.status()
+        if command[:2] == (HERD, "status") and len(command) == 3:
+            return self.status_of(command[2])
         if command[:2] == (HERD, "restart") and len(command) == 3:
             self.restarted.append(command[2])
             self.hook("restart", command[2])
-            self.running.add(command[2])
+            self.restart(command[2])
             return ""
         self.unexpected.append(command)
         raise AssertionError(f"orden no prevista: {command}")
@@ -533,6 +657,10 @@ class DeployCase(Case):
     def make_world(self):
         world = World(self)
         self.addCleanup(lambda: self.assertEqual(world.unexpected, []))
+        # En ninguna prueba puede caer algo protegido, ni de rebote.
+        self.addCleanup(lambda: self.assertEqual(
+            [n for n in world.stopped
+             if n in PROTECTED or n.startswith(PROTECTED_PREFIXES)], []))
         return world
 
     def assert_ok(self, reply):
@@ -566,6 +694,19 @@ class DeployCase(Case):
         world = world or self.world
         with self.nothing_changes(world):
             self.assert_failed(world.deploy(request))
+
+    def reboot_list(self, reply):
+        """Los servicios que la respuesta deja para cuando se reinicie el equipo."""
+        prefix = "aviso: hace falta reiniciar el equipo para aplicar: "
+        lines = [line for line in reply.lines if line.startswith(prefix)]
+        self.assertLessEqual(len(lines), 1, reply.lines)
+        return set(lines[0].removeprefix(prefix).split(", ")) if lines else set()
+
+    def assert_no_secrets(self, reply, *secrets):
+        text = "\n".join(reply.lines)
+        text += self.world.log.read_text() if self.world.log.exists() else ""
+        for secret in (self.world.key, "UsuarioSecreto", "TituloSecreto", *secrets):
+            self.assertNotIn(secret, text)
 
     def assert_installed(self, number, world=None):
         world = world or self.world
@@ -871,6 +1012,124 @@ class BeforeSwapTest(DeployCase):
         self.assertFalse(self.world.marker.exists())
 
 
+    def test_a_build_that_does_not_end_in_a_system_is_refused(self):  # T62
+        system = self.world.systems[version(2)][0]
+        for name, output in (
+                ("a warning after the path", f"{system}\nwarning: algo\n"),
+                ("no such system", f"{self.world.store}/no-existe\n")):
+            with self.subTest(name):
+                self.world.hook = lambda kind, content, output=output: (
+                    output if kind == "build" else None)
+                self.assert_refused(2)
+                self.assertEqual(self.world.reconfigured, [])
+                self.assertEqual(self.world.restarted, [])
+
+
+# --- alguien viendo algo en Jellyfin -------------------------------------------
+
+class PlaybackTest(DeployCase):
+    def change_jellyfin(self, changed="jellyfin"):
+        """La versión 2 cambia `changed`; jellyfin requiere jellyfin-transcodes."""
+        self.world = world = self.make_world()
+        table = every_service(1, "jellyfin", "jellyfin-transcodes", "grafana")
+        requires = {"jellyfin": ("user-processes", "jellyfin-transcodes")}
+        world.start_with(table, requires)
+        world.add_system(2, table | {(changed,): 2}, requires=requires)
+        return world
+
+    def assert_untouched(self, world, *secrets):
+        with self.nothing_changes(world):
+            reply = world.deploy(2)
+            reason = self.assert_failed(reply)
+        self.assertEqual(world.restarted, [])
+        self.assertFalse(world.marker.exists())
+        self.assert_no_secrets(reply, *secrets)
+        return reason
+
+    def test_a_deploy_that_would_cut_a_playback_is_refused(self):  # T56
+        for name, changed, paused in (
+                ("jellyfin changed", "jellyfin", False),
+                ("what it requires changed", "jellyfin-transcodes", False),
+                ("paused", "jellyfin", True)):
+            with self.subTest(name):
+                world = self.change_jellyfin(changed)
+                world.jellyfin.sessions = playing(paused)
+                self.assertIn(plain("alguien está viendo algo en Jellyfin"),
+                              self.assert_untouched(world))
+
+    def test_with_nobody_playing_jellyfin_is_restarted(self):  # T57
+        for name, body in (("no sessions", b"[]"),
+                           ("idle session", b'[{"UserName": "UsuarioSecreto"}]'),
+                           ("null item", b'[{"NowPlayingItem": null}]')):
+            with self.subTest(name):
+                world = self.change_jellyfin()
+                world.jellyfin.sessions = body
+                reply = world.deploy(2)
+                self.assert_ok(reply)
+                self.assertEqual(world.restarted, ["jellyfin"])
+                self.assertEqual(
+                    world.jellyfin.session_requests,
+                    [("/Sessions", f'MediaBrowser Token="{world.key}"')])
+                self.assert_no_secrets(reply)
+
+    def test_jellyfin_is_not_asked_if_it_would_not_be_restarted(self):  # T58
+        world = self.change_jellyfin("grafana")
+        world.jellyfin.sessions = playing()
+        (world.state / "jellyfin-key").unlink()
+        reply = world.deploy(2)
+        self.assert_ok(reply)
+        self.assertEqual(world.restarted, ["grafana"])
+        self.assertEqual(world.jellyfin.session_requests, [])
+        self.assert_no_secrets(reply)
+
+    def test_a_deploy_is_refused_if_playback_cannot_be_checked(self):  # T59
+        # Un rechazo no cambia nada: sirve el mismo mundo para todos los casos.
+        world = self.change_jellyfin()
+        path = world.state / "jellyfin-key"
+        for name, key in (("no key", None), ("empty key", ""),
+                          ("newline inside", "Secreto1\nSecreto2\n"),
+                          ("two words", "Secreto1 Secreto2\n"),
+                          ("quote inside", 'Secreto1"Secreto2\n')):
+            with self.subTest(name):
+                path.unlink(missing_ok=True) if key is None else path.write_text(key)
+                reason = self.assert_untouched(world, "Secreto1", "Secreto2")
+                self.assertEqual(world.jellyfin.session_requests, [])
+                if key is None:
+                    self.assertIn("jellyfin-key", reason)
+        path.write_text(world.key + "\n")
+        for name, status, body in (
+                ("401", 401, b"[]"), ("500", 500, b"[]"), ("dropped", "drop", None),
+                ("no answer", "silent", None), ("invalid JSON", 200, b"<html>"),
+                ("an object", 200, b"{}"), ("not objects", 200, b'["x"]')):
+            with self.subTest(name):
+                world.jellyfin.sessions_status, world.jellyfin.sessions = status, body
+                world.jellyfin.session_requests.clear()
+                world.settings.network_timeout = 0.3 if status == "silent" else 2
+                self.assert_untouched(world)
+                self.assertTrue(world.jellyfin.session_requests)
+
+    def test_a_jellyfin_that_is_off_does_not_block_the_deploy(self):  # T60
+        with self.subTest("not running"):
+            world = self.change_jellyfin()
+            world.running.discard("jellyfin")
+            reply = world.deploy(2)
+            self.assert_ok(reply)
+            self.assertEqual(world.restarted, [])
+            self.assert_no_secrets(reply)
+        with self.subTest("connection refused"):
+            world = self.change_jellyfin()
+            closed = socket.socket()  # ocupa el puerto sin escuchar: rechaza
+            self.addCleanup(closed.close)
+            closed.bind(("127.0.0.1", 0))
+            url = f"http://127.0.0.1:{closed.getsockname()[1]}"
+            world.settings.jellyfin_url = url + "/System/Info/Public"
+            world.settings.jellyfin_sessions_url = url + "/Sessions"
+            reply = world.deploy(2)
+            self.assert_ok(reply)
+            self.assertEqual(world.restarted, ["jellyfin"])
+            self.assert_no_secrets(reply)
+
+
 # --- el camino bueno -----------------------------------------------------------
 
 class MainPathTest(DeployCase):
@@ -905,24 +1164,16 @@ class MainPathTest(DeployCase):
 
 # --- servicios -----------------------------------------------------------------
 
-ALLOWED = ("grafana", "loki", "vector", "victoria-metrics", "x260-metrics",
-           "prometheus-node-exporter", "nginx", "mcron")
-BY_HAND = ("jellyfin", "rtorrent", "ssh-daemon", "nftables", "NetworkManager",
-           "guix-daemon")
-ALIASES = {"ssh-daemon": ("ssh-daemon", "ssh", "sshd"),
-           "NetworkManager": ("NetworkManager", "networking")}
-
-
-def every_service(number, *names):
-    return {ALIASES.get(n, (n,)): number for n in names}
-
-
 class ServiceFilesTest(Case):
     def setUp(self):
         super().setUp()
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.store = Path(directory.name)
+
+    def services_of(self, versions, requires=None):
+        return m.system_services(
+            fake_system(self.store, units(versions), requires=requires))
 
     def test_services_are_named_by_their_first_provision(self):  # T19
         system = fake_system(self.store, every_service(
@@ -933,40 +1184,127 @@ class ServiceFilesTest(Case):
             "-shepherd-ssh-daemon-ssh-sshd.scm"))
         self.assertTrue(Path(found["grafana"]).is_file())
 
-    def test_changed_services_are_split_by_who_may_restart_them(self):  # T19
-        old = every_service(1, *ALLOWED, *BY_HAND, "removed") | {("same",): 1}
-        new = every_service(2, *ALLOWED, *BY_HAND, "added") | {("same",): 1}
-        restart, by_hand = m.changed_services(
-            m.system_services(fake_system(self.store, old)),
-            m.system_services(fake_system(self.store, new)))
-        self.assertEqual(sorted(restart), sorted(ALLOWED))
-        self.assertEqual(sorted(by_hand), sorted(BY_HAND))
+    def test_unchanged_services_are_not_listed(self):  # T19
+        found = self.services_of(dict.fromkeys(("grafana", "jellyfin", "nftables"), 1))
+        self.assertEqual(m.plan_restarts([found], dict(found), set(found)),
+                         (set(), set(), set()))
 
-    def test_unchanged_allowed_services_are_not_listed(self):  # T19
-        table = every_service(1, *ALLOWED, *BY_HAND)
-        found = m.system_services(fake_system(self.store, table))
-        restart, by_hand = m.changed_services(found, dict(found))
-        self.assertEqual((list(restart), list(by_hand)), ([], []))
+    def test_protected_services_are_left_for_a_reboot(self):  # T49
+        protected = {*PROTECTED, "file-system-/srv/pool", "swap-/swapfile", "term-tty1",
+                     "console-font-tty1"}
+        others = {"pool-x", "timer-x", "x260-nftables", "github-deploy", "jellyfin"}
+        old, new = (self.services_of(dict.fromkeys(protected | others, number))
+                    for number in (1, 2))
+        restart, reboot, stopped = m.plan_restarts([old], new, protected | others)
+        for name in sorted(protected):
+            with self.subTest(protected=name):
+                self.assertIn(name, reboot)
+                self.assertNotIn(name, restart | stopped)
+        self.assertEqual((restart, reboot, stopped), (others, protected, others))
+
+    def test_a_service_with_a_running_protected_dependent_is_not_restarted(self):  # T50
+        # x <- a <- github-runner, que pide «a» por su alias.
+        requires = {"a": ("x",), "github-runner": ("a-alias",)}
+        table = {("x",): 1, ("a", "a-alias"): 1, ("github-runner",): 1}
+        old, new = (m.system_services(fake_system(
+            self.store, table | {("x",): number}, requires=requires))
+            for number in (1, 2))
+        self.assertEqual(m.plan_restarts([old], new, {"x", "a", "github-runner"}),
+                         (set(), {"x"}, set()))
+        self.assertEqual(m.plan_restarts([old], new, {"x", "a"}),
+                         ({"x"}, set(), {"x", "a"}))
+
+    def test_a_dependency_of_any_involved_system_protects_a_service(self):  # T51
+        def services(number, needs_x):
+            return self.services_of({"nftables": 1, "x": number},
+                                    {"nftables": ("x",)} if needs_x else None)
+
+        for where in ("old", "new", "booted"):
+            with self.subTest(only_in=where):
+                restart, reboot, stopped = m.plan_restarts(
+                    [services(1, where == "old")], services(2, where == "new"),
+                    {"nftables", "x"}, services(1, where == "booted"))
+                self.assertEqual((restart, stopped), (set(), set()))
+                self.assertIn("x", reboot)
 
 
 class RestartTest(DeployCase):
-    def test_only_changed_allowed_and_running_services_are_restarted(self):  # T20
+    def test_changed_running_services_are_restarted_except_protected_ones(self):  # T20
         world = self.world
         changed = ("grafana", "nginx", "loki", "jellyfin", "rtorrent", "ssh-daemon",
                    "nftables", "NetworkManager", "guix-daemon")
         same = every_service(1, "vector", "mcron")
-        world.add_system(1, every_service(1, *changed) | same)
+        world.start_with(every_service(1, *changed) | same)
         world.add_system(2, every_service(2, *changed) | same | {("x260-metrics",): 2})
-        world.current_system.unlink()
-        world.current_system.symlink_to(world.systems[version(1)][0])
-        world.running = {*changed, "vector", "mcron", "root"} - {"loki"}
+        world.running -= {"loki"}
         reply = world.deploy(2)
         self.assert_ok(reply)
-        self.assertEqual(sorted(world.restarted), ["grafana", "nginx"])
-        text = "\n".join(reply.lines)
-        for name in ("jellyfin", "rtorrent", "ssh-daemon", "nftables",
-                     "NetworkManager", "guix-daemon"):
-            self.assertIn(name, text)
+        self.assertEqual(sorted(world.restarted),
+                         ["grafana", "jellyfin", "nginx", "rtorrent"])
+        self.assertEqual(self.reboot_list(reply),
+                         {"NetworkManager", "guix-daemon", "nftables", "ssh-daemon"})
+        self.assertNotIn("a mano", "\n".join(reply.lines))
+
+    def deploy_itself(self):
+        """La versión 2 cambia grafana y el propio deploy."""
+        self.world.start_with(every_service(1, "grafana", "github-deploy"))
+        self.world.add_system(2, every_service(2, "grafana", "github-deploy"))
+
+    def test_the_deploy_service_is_restarted_after_everything_else(self):  # T52
+        world = self.world
+        self.deploy_itself()
+        seen = {}
+
+        def hook(kind, argument):
+            if kind == "restart":
+                seen[argument] = (world.clock, list(world.restarted),
+                                  world.marker.exists(), world.deployed.read_text())
+
+        world.hook = hook
+        self.assert_ok(world.deploy(2))
+        self.assertEqual(world.restarted, ["grafana", "github-deploy"])
+        clock, _, marker, deployed = seen["github-deploy"]
+        self.assertGreaterEqual(clock - seen["grafana"][0], world.settings.health_settle)
+        self.assertFalse(marker)
+        self.assertEqual(deployed, world.commits[2] + "\n")
+
+    def test_failing_to_restart_the_deploy_service_does_not_roll_back(self):  # T53
+        def herd_error(world):
+            def hook(kind, argument):
+                if (kind, argument) == ("restart", "github-deploy"):
+                    raise m.DeployError("herd ha fallado")
+
+            world.hook = hook
+
+        def stays_down(world):  # lo que hace Shepherd: `restart` dice que fue bien
+            world.fails_to_start = {"github-deploy"}
+
+        for name, breaks in (("error", herd_error), ("stays down", stays_down)):
+            with self.subTest(name):
+                self.world = world = self.make_world()
+                self.deploy_itself()
+                breaks(world)
+                reason = self.assert_failed(world.deploy(2))
+                for words in ("instalado", "comprobado",
+                              "sudo herd restart github-deploy"):
+                    self.assertIn(words, reason)
+                self.assertNotIn("vuelta atras", reason)
+                self.assertEqual(world.reconfigured, [version(2)])
+                self.assert_installed(2)
+
+    def test_a_runner_that_still_requires_the_deploy_is_not_killed(self):  # T54
+        world = self.world
+        names = ("nftables", "github-deploy", "github-runner")
+        needs = ("user-processes", "nftables")
+        world.start_with(every_service(1, *names),
+                         {"github-runner": (*needs, "github-deploy")})
+        world.add_system(2, every_service(2, "github-deploy", "github-runner")
+                         | every_service(1, "nftables"),
+                         requires={"github-runner": needs})
+        reply = world.deploy(2)
+        self.assert_ok(reply)
+        self.assertEqual(world.restarted, [])
+        self.assertEqual(self.reboot_list(reply), {"github-deploy", "github-runner"})
 
     def test_removing_a_service_does_not_cause_a_rollback(self):  # T21
         self.world.add_system(2, services(grafana=2, without=("rtorrent", "vector")))
@@ -989,6 +1327,50 @@ class RebootWarningTest(DeployCase):
         self.assert_ok(different)
         added = set(different.lines) - set(same.lines)
         self.assertTrue(any("kernel" in plain(line) for line in added), different.lines)
+
+    def test_a_change_waiting_for_a_reboot_keeps_protecting_until_then(self):  # T64
+        world = self.world
+        # El nftables arrancado requiere vector; desde la versión 2, ya no.
+        world.start_with(every_service(1, "nftables", "vector", "grafana"),
+                         {"nftables": ("user-processes", "vector")})
+        for number, vector, grafana in ((2, 1, 1), (3, 2, 2), (4, 3, 2)):
+            world.add_system(number, units(
+                {"nftables": 2, "vector": vector, "grafana": grafana}))
+        first = world.deploy(2)
+        self.assert_ok(first)
+        self.assertEqual(self.reboot_list(first), {"nftables"})
+
+        second = world.deploy(3)
+        self.assert_ok(second)
+        self.assertEqual(self.reboot_list(second), {"nftables", "vector"})
+        self.assertEqual(world.restarted, ["grafana"])
+
+        world.booted_system.unlink()  # se reinicia el equipo
+        world.booted_system.symlink_to(world.systems[version(3)][0])
+        world.started.clear()
+        world.commits[4] = commit(world.origin, {"x260.scm": (version(4), 0o644)})
+        third = world.deploy(4)
+        self.assert_ok(third)
+        self.assertEqual(self.reboot_list(third), set())
+        self.assertEqual(world.restarted, ["grafana", "vector"])
+
+    def test_an_unreadable_booted_system_only_warns(self):  # T65
+        def warnings_of(reply):
+            return {line for line in reply.lines if line.startswith("aviso")}
+
+        usual = self.world.deploy(2)
+        self.assert_ok(usual)
+        world = self.make_world()
+        broken = world.root / "booted-without-boot"
+        broken.mkdir()
+        (broken / "kernel").symlink_to(
+            os.path.realpath(world.systems[version(1)][0] / "kernel"))
+        world.booted_system.unlink()
+        world.booted_system.symlink_to(broken)
+        reply = world.deploy(2)
+        self.assert_ok(reply)
+        self.assertEqual(world.restarted, ["grafana"])
+        self.assertTrue(warnings_of(reply) - warnings_of(usual), reply.lines)
 
 
 # --- vuelta atrás --------------------------------------------------------------
@@ -1020,6 +1402,23 @@ class RollbackTest(DeployCase):
         self.assert_rolled_back(world.deploy(2))
         self.assertEqual(world.reconfigured, [version(2), version(1)])
         self.assertEqual(world.restarted, ["grafana", "grafana"])
+
+    def test_a_rollback_follows_the_same_restart_rules_without_asking(self):  # T55
+        world = self.world
+        names = ("grafana", "jellyfin", "ssh-daemon", "github-deploy")
+        world.start_with(every_service(1, *names))
+        world.add_system(2, every_service(2, *names))
+
+        def hook(kind, content):
+            if kind == "reconfigure" and content == version(2):
+                world.activate(content)
+                world.jellyfin.sessions = playing()  # alguien empieza a ver algo
+                raise m.DeployError("no activa")
+
+        world.hook = hook
+        self.assert_rolled_back(world.deploy(2))
+        self.assertEqual(world.restarted, ["grafana", "jellyfin"])
+        self.assertEqual(len(world.jellyfin.session_requests), 1)
 
     def test_every_health_check_can_cause_a_rollback(self):  # T25
         faults = {
@@ -1115,6 +1514,58 @@ class RollbackTest(DeployCase):
         self.assertEqual(len(seen), 1, "no se miró mientras estaba caído")
         # El periodo sin fallos empieza de nuevo después del fallo.
         self.assertGreaterEqual(world.clock, seen[0] + world.settings.health_settle)
+
+    def media_world(self, changed):
+        """La versión 2 cambia `changed`; flood requiere rtorrent."""
+        self.world = world = self.make_world()
+        table = every_service(1, "rtorrent", "flood", "vector")
+        requires = {"flood": ("user-processes", "rtorrent")}
+        world.start_with(table, requires)
+        world.add_system(2, table | {(changed,): 2}, requires=requires)
+        return world
+
+    def test_a_service_that_keeps_being_respawned_causes_a_rollback(self):  # T67
+        for name, respawns in (("restarted", "rtorrent"), ("dependent", "flood")):
+            with self.subTest(name):
+                world = self.media_world("rtorrent")
+                # Solo con la versión nueva: la anterior funcionaba.
+                world.respawning = lambda n, world=world, bad=respawns: (
+                    n == bad and world.reconfigured == [version(2)])
+                reply = world.deploy(2)
+                self.assert_rolled_back(reply)
+                self.assertIn(respawns, self.assert_failed(reply))
+                self.assertEqual(world.reconfigured, [version(2), version(1)])
+
+    def test_a_service_respawned_once_and_then_stable_is_accepted(self):  # T68
+        world = self.media_world("rtorrent")
+        restarted_at, respawned_at = [], []
+
+        def hook(kind, argument):
+            if kind == "restart":
+                restarted_at.append(world.clock)
+
+        def respawns(name):
+            if (name == "rtorrent" and restarted_at and not respawned_at
+                    and world.clock >= restarted_at[0] + 8):
+                respawned_at.append(world.clock)
+                return True
+            return False
+
+        world.hook, world.respawning = hook, respawns
+        world.settings.health_timeout = 180
+        self.assert_ok(world.deploy(2))
+        self.assertEqual(world.reconfigured, [version(2)])
+        self.assertTrue(respawned_at, "no se miró el PID después de reiniciarlo")
+        # El periodo sin fallos empieza de nuevo después del relanzamiento.
+        self.assertGreaterEqual(world.clock,
+                                respawned_at[0] + world.settings.health_settle)
+
+    def test_a_respawning_service_the_deploy_did_not_restart_is_ignored(self):  # T69
+        world = self.media_world("rtorrent")  # vector ya estaba así antes
+        world.respawning = lambda name: name == "vector"
+        self.assert_ok(world.deploy(2))
+        self.assertEqual(world.reconfigured, [version(2)])
+        self.assert_installed(2)
 
     def test_a_web_already_down_is_not_required_after_a_rollback(self):  # T47
         self.world.grafana.status = "drop"
@@ -1317,8 +1768,10 @@ class ClientTest(DeployCase):
 
         def output_of_success(world):
             def hook(kind, argument):
-                if kind in ("dry-run", "build"):
+                if kind == "dry-run":
                     return DOWNLOAD + forged + "\n"
+                if kind == "build":  # la última línea sigue siendo el sistema
+                    return f"{DOWNLOAD}{forged}\n{world.systems[argument][0]}\n"
                 if kind == "reconfigure":
                     world.grafana.status = 500 if argument == version(2) else 200
                     return forged + "\n"
@@ -1332,6 +1785,8 @@ class ClientTest(DeployCase):
                 reply = world.deploy(2)
                 self.assert_failed(reply)
                 self.assertNotIn("RESULT ok", reply.lines)
+                if name == "output":  # que la salida falsa no lo pare antes de tiempo
+                    self.assertIn(version(2), world.reconfigured)
 
         with self.subTest("check name"):
             world = self.make_world()
@@ -1489,6 +1944,55 @@ class CrashTest(DeployCase):
                     self.assert_ok(world.deploy(2))
                     self.assert_installed(2)
                     self.assertFalse((world.configuration / "junk").exists())
+
+    def test_after_a_crash_a_playback_still_stops_the_deploy(self):  # T61
+        # A medias quedó otro jellyfin; el del commit pedido es como el de antes.
+        world = self.interrupted(1, 2, 1)
+        world.add_system(2, services(grafana=2, extra={("jellyfin",): 2}))
+        world.current_system.unlink()
+        world.current_system.symlink_to(world.systems[version(2)][0])
+        marker = json.loads(world.marker.read_text()) | {"healthy": ["grafana"]}
+        world.marker.write_text(json.dumps(marker))
+        world.jellyfin.sessions = playing()
+        with self.nothing_changes(world):
+            reply = world.deploy(3)
+            self.assertIn("viendo algo", self.assert_failed(reply))
+        self.assertTrue(world.previous.exists())
+        self.assertEqual(world.restarted, [])
+        self.assert_no_secrets(reply)
+
+        world.jellyfin.sessions = b"[]"
+        reply = world.deploy(3)
+        self.assert_ok(reply)
+        self.assertIn("jellyfin", world.restarted)
+        self.assert_installed(3)
+        self.assert_no_secrets(reply)
+
+    def test_after_a_crash_what_runs_now_is_not_cut_either(self):  # T66
+        # Jellyfin estaba parado cuando empezó aquel deploy; ahora alguien lo usa.
+        world = self.interrupted(1, 2, 1)
+        table = every_service(1, "jellyfin", "jellyfin-transcodes", "grafana")
+        requires = {"jellyfin": ("user-processes", "jellyfin-transcodes")}
+        world.start_with(table, requires)
+        world.add_system(3, table | {("jellyfin-transcodes",): 2}, requires=requires)
+        marker = json.loads(world.marker.read_text()) | {
+            "previous_system": os.path.realpath(world.current_system),
+            "running": sorted(world.running - {"jellyfin"}), "healthy": ["grafana"]}
+        world.marker.write_text(json.dumps(marker))
+        world.jellyfin.sessions = playing()
+        with self.nothing_changes(world):
+            reply = world.deploy(3)
+            self.assertIn("viendo algo", self.assert_failed(reply))
+        self.assertTrue(world.previous.exists())
+        self.assertEqual((world.restarted, world.stopped), ([], []))
+        self.assert_no_secrets(reply)
+
+        world.jellyfin.sessions = b"[]"
+        reply = world.deploy(3)
+        self.assert_ok(reply)
+        self.assertIn("jellyfin-transcodes", world.restarted)
+        self.assert_installed(3)
+        self.assert_no_secrets(reply)
 
     def test_a_corrupt_marker_or_no_good_folder_refuses_to_guess(self):  # T36
         for text in ("", "{no es json", "[]", "{}", '{"commit": "x"}'):
