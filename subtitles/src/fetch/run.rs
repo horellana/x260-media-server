@@ -716,6 +716,11 @@ impl Pass<'_> {
         }
         if now >= quota.reset {
             quota.remaining = limits.daily;
+        } else if let (Some(daily), Some(before), Some(left)) =
+            (limits.daily, quota.allowed, quota.remaining)
+        {
+            // Si una versión nueva cambia el tope propio, vale desde ya; lo gastado cuenta.
+            quota.remaining = Some(daily.saturating_sub(before.saturating_sub(left)));
         }
         quota.allowed = limits.daily.or(quota.allowed);
         let reserve = match quota.allowed {

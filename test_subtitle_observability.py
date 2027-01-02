@@ -516,7 +516,7 @@ class Medidas(Observed):
         self.assert_errors(m)
         self.assertEqual((m("source_paused", source="stremio"),
                           m("source_paused", source="opensubtitles")), (0, 0))
-        self.assertEqual(m("source_quota_remaining", source="stremio"), 57)
+        self.assertEqual(m("source_quota_remaining", source="stremio"), 147)
         self.assertIsNone(m.get("source_quota_remaining", source="opensubtitles"))
         self.assertEqual((m("passes_total", result="ok"),
                           m("passes_total", result="error")), (1, 0))

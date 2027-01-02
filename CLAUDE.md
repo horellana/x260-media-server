@@ -219,8 +219,8 @@ Cómo se compila, publica y actualiza: `kernel/README.md`.
   porque el usuario quiere poder añadir más. Cada una solo busca y descarga; lo común no
   nombra ninguna. Cómo añadir otra: `README.md`. Sin plugins ni configuración genérica.
 - **La primera fuente es el addon de Stremio, sin cuenta**, y OpenSubtitles.com es opcional.
-  Ese addon no es una API para otros programas y puede cambiar: por eso el tope propio de 60
-  descargas al día.
+  Ese addon no es una API para otros programas y puede cambiar: por eso el tope propio de 150
+  descargas al día. Es un número a ojo: con 60 no hubo quejas (2027-01-01).
 - **Lo antiguo deja parte de las descargas del día para lo nuevo** (5 en OpenSubtitles.com, 10
   en Stremio), y «nuevo» es también lo visto
   por primera vez: Jellyfin fecha por la creación del archivo, y una descarga lenta parecería vieja.

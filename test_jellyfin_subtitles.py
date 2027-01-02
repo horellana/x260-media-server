@@ -2722,10 +2722,10 @@ class CortesiaConStremio(Base):
     def done(self, items):
         return sum(self.spanish(i) == [("spa", None)] for i in items)
 
-    def test_sesenta_descargas_al_dia_con_diez_reservadas_para_lo_nuevo(self):  # T82
-        old = self.films("viejo", 53, 1000)
+    def test_ciento_cincuenta_descargas_al_dia_con_diez_reservadas_para_lo_nuevo(self):  # T82
+        old = self.films("viejo", 143, 1000)
         self.assertEqual(self.run_once(), 0, self.log)
-        self.assertEqual((len(self.sfiles.calls), self.done(old)), (50, 50),
+        self.assertEqual((len(self.sfiles.calls), self.done(old)), (140, 140),
                          self.log[-5:])
         times = [c[5] for c in self.sfiles.calls]
         self.assertGreaterEqual(min(b - a for a, b in zip(times, times[1:])), 0.999,
@@ -2735,13 +2735,13 @@ class CortesiaConStremio(Base):
         new = self.films("nuevo", 12, 2000, DateCreated=self.added(0))
         self.assertEqual(self.run_once(), 0, self.log)
         self.assertEqual((len(self.sfiles.calls), self.done(new), self.done(old)),
-                         (60, 10, 50), self.log[-5:])
+                         (150, 10, 140), self.log[-5:])
         self.now += HOUR
         self.run_once()
-        self.assertEqual(len(self.sfiles.calls), 60, self.log[-5:])
+        self.assertEqual(len(self.sfiles.calls), 150, self.log[-5:])
         self.now = START + 25 * HOUR
         self.assertEqual(self.run_once(), 0, self.log)
-        self.assertEqual((self.done(old), self.done(new)), (53, 12), self.log[-5:])
+        self.assertEqual((self.done(old), self.done(new)), (143, 12), self.log[-5:])
 
     def test_429_en_una_descarga_pausa_la_fuente(self):  # T82
         for n, fault in enumerate(((429, 2 * HOUR), 429)):
@@ -2953,6 +2953,29 @@ class DescargasQueFallan(EnBlanco):
                 source.files.fault = 429
                 self.run_once()
                 self.assertEqual(len(source.files.calls), 1, self.log)
+
+
+class TopeQueCambia(EnBlanco):
+    def test_un_tope_distinto_cuenta_desde_el_momento_conservando_lo_gastado(self):  # T108
+        state = self.state / "state.json"
+        for n, (allowed, remaining, left) in enumerate((
+                (60, 0, 90), (60, 20, 110), (300, 200, 50), (300, 20, 0))):
+            with self.subTest(antes=allowed, quedaban=remaining):
+                self.fresh()
+                self.without_account()
+                self.film(f"primero{n}.mkv", Sub(1000), DateCreated=self.added(0))
+                self.run_once()
+                saved = json.loads(state.read_text())
+                saved["sources"]["stremio"]["quota"].update(
+                    allowed=allowed, remaining=remaining)
+                state.write_text(json.dumps(saved))
+                self.sfiles.calls.clear()
+                for i in range(115):
+                    self.film(f"nuevo{n}-{i:03}.mkv", Sub(2000 + i), DateCreated=self.added(0))
+                for _ in range(2):              # la segunda no vuelve a sumar la diferencia
+                    self.now += 600
+                    self.run_once()
+                    self.assertEqual(len(self.sfiles.calls), left, self.log[-4:])
 
 
 class VideoQueFallaSiempre(EnBlanco):
@@ -3348,15 +3371,15 @@ class RelojQueSaltaAtras(Base):
         self.now = START
         self.sfiles.calls.clear()
         items = [self.film(f"v{n:02}.mkv", Sub(100 + n), DateCreated=self.added(0))
-                 for n in range(65)]
+                 for n in range(155)]
         self.run_once()
-        self.assertIn(len(self.sfiles.calls), (59, 60), self.log[-4:])
+        self.assertIn(len(self.sfiles.calls), (149, 150), self.log[-4:])
         self.now += HOUR
         self.run_once()
-        self.assertLessEqual(len(self.sfiles.calls), 60, self.log[-4:])
+        self.assertLessEqual(len(self.sfiles.calls), 150, self.log[-4:])
         self.now = START + 25 * HOUR
         self.run_once()
-        self.assertEqual(sum(self.spanish(i) == [("spa", None)] for i in items), 65,
+        self.assertEqual(sum(self.spanish(i) == [("spa", None)] for i in items), 155,
                          self.log[-4:])
 
     def test_una_cuota_agotada_del_servidor_no_bloquea_mas_de_un_dia(self):  # T93
